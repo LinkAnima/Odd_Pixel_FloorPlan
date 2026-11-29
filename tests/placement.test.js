@@ -1,0 +1,17 @@
+const C=require('./.core.js');const a=require('assert');
+const parts={r:{name:'R',w:3,d:2,color:'#aaaaaa',scene:''},t:{name:'T',w:1,d:1,color:'#bbbbbb',scene:''}};
+a.deepStrictEqual(C.footprint(parts.r,1),{w:2,h:3});
+const g={w:10,h:10};let ps=[];
+a.ok(C.canPlace(ps,parts,g,{part:'r',x:0,y:0,rot:0}));ps.push({part:'r',x:0,y:0,rot:0});
+a.ok(!C.canPlace(ps,parts,g,{part:'t',x:2,y:1,rot:0}));
+a.ok(C.canPlace(ps,parts,g,{part:'t',x:3,y:1,rot:0}));
+a.ok(!C.canPlace(ps,parts,g,{part:'r',x:8,y:0,rot:1})===false);
+a.ok(!C.canPlace(ps,parts,g,{part:'r',x:9,y:0,rot:1}));
+a.strictEqual(C.pieceAt(ps,parts,2,1),0);a.strictEqual(C.pieceAt(ps,parts,3,1),-1);
+a.deepStrictEqual(C.anchorFor(parts.r,0,5,5),{x:4,y:5});
+const st={name:'L',grid:g,floorHeight:3,parts,partOrder:['r','t'],floors:[ps,[{part:'t',x:1,y:1,rot:-1}]]};
+const f=C.toFile(st);a.strictEqual(f.floors[1].pieces[0].rot,3);
+const back=C.fromFile(JSON.parse(JSON.stringify(f)));a.deepStrictEqual(back.floors[0].map(({props,...r})=>r),ps);a.strictEqual(back.parts.r.w,3);
+a.throws(()=>C.fromFile({format:'x'}));
+a.ok(!C.fitsGrid(st,2,10));a.ok(C.fitsGrid(st,3,2));
+console.log('core ok');

@@ -1,0 +1,1981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floor Plan Level Editor</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<script>/* Apply the saved light / dark choice before first paint (no saved choice = follow the system). */
+try { const t = localStorage.getItem("floorplan-editor:theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cpath d='M0 28 H80 V48 H100 V128 H0 Z' fill='%23F2F1EC'/%3E%3Crect x='108' y='0' width='20' height='20' fill='%23FF5A1F'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout: drafting table — part palette on the left, the floor plan as the working sheet, status strip below. */
+/* Odd Pixel brand (02_ODD_PIXEL_Branding/OddPixel-Brand/03-Color). Void (dark) is the default; Bone is the light theme.
+   paper = ground, panel/board = surface, line = line, grid-major = grid, accent = signal (the odd one: logo pixel,
+   the Export call to action, canvas selection and warnings), accent-text = signal-text for signal-coloured text. */
+:root{
+  --paper:#0E0E10; --panel:#18181B; --board:#141417; --ink:#F2F1EC; --muted:#A3A29C;
+  --line:#2A2A2E; --grid:#222226; --grid-major:#3A3A3F; --accent:#FF5A1F; --accent-text:#FF7A45; --on-accent:#0E0E10; --ok:#7FB89A;
+  --display:"Space Grotesk", system-ui, "Segoe UI", Arial, sans-serif;
+  --body:"Space Grotesk", system-ui, "Segoe UI", Arial, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+:root[data-theme="light"]{
+  --paper:#F2F1EC; --panel:#FFFFFF; --board:#FFFFFF; --ink:#0E0E10; --muted:#5A5953;
+  --line:#DDDBD3; --grid:#E6E4DD; --grid-major:#C9C7BF; --accent:#FF5A1F; --accent-text:#B93A0B; --on-accent:#0E0E10; --ok:#2F6B4F;
+  color-scheme: light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:14px/1.4 var(--body);display:flex;flex-direction:column;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* top bar */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+/* Brand lockup: the Odd Pixel mark (body in ink, the one signal pixel) + app name in Space Grotesk Bold. */
+.brand{display:flex;align-items:center;gap:8px;margin-right:6px;white-space:nowrap;font:700 16px/1 var(--display);letter-spacing:-.045em}
+.brand svg{width:22px;height:22px;display:block;flex:none}
+.brand small{font:500 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-left:2px}
+.name{min-width:0;width:200px;max-width:42vw;padding:6px 8px;border:1px solid var(--line);border-radius:0;background:var(--board);font-weight:700;letter-spacing:-.02em}
+#exportBtn{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+#exportBtn:hover{filter:brightness(1.06)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--line);border-radius:0;background:var(--board);white-space:nowrap;font-weight:500}
+.btn:hover{border-color:var(--grid-major)}
+.btn.primary{background:var(--ink);color:var(--board);border-color:var(--ink)}
+.btn.danger{color:var(--accent-text)}
+.btn[disabled]{opacity:.4;cursor:default}
+.grow{flex:1}
+.btn.icon{padding:6px 8px}
+.btn.icon svg{width:16px;height:16px;display:block}
+#themeBtn .sun{display:none}
+:root[data-theme="light"] #themeBtn .sun{display:block}
+:root[data-theme="light"] #themeBtn .moon{display:none}
+.sync{font:12px var(--mono);color:var(--muted);white-space:nowrap}
+.sync.ok::before{content:"● ";color:var(--ok)}
+.sync.warn::before{content:"● ";color:var(--accent-text)}
+
+/* floors */
+.floors{display:flex;gap:4px;align-items:center}
+.floor{padding:5px 9px;border:1px solid var(--line);border-radius:0;background:var(--board);font:500 12px var(--mono)}
+.floor[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+
+/* main */
+.main{flex:1;display:grid;grid-template-columns:280px 1fr;min-height:0}
+.side{border-right:1px solid var(--line);background:var(--panel);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:16px}
+.side h2{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+.tools{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.sw{width:28px;height:28px;border-radius:0;justify-self:center;border:1px solid rgba(0,0,0,.15);background-image:linear-gradient(135deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%,rgba(0,0,0,.18))}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:0;overflow:hidden}
+.seg button{border:0;background:var(--board);padding:2px 8px;font:12px var(--mono);color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--board)}
+.status .grow{flex:1}
+.wmap{display:grid;gap:3px;margin:8px 0}
+.wt{aspect-ratio:1;min-width:0;border:1px solid var(--line);border-radius:0;background:var(--board);font:10px var(--mono);color:var(--muted);padding:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.wt.used{background:var(--grid-major);color:var(--ink)}
+.wt.cur{background:var(--ink);border-color:var(--ink);color:var(--paper);font-weight:500}
+.wt.add{border-style:dashed}
+.wt.add:hover{color:var(--ink);border-color:var(--ink)}
+.wt.empty{border-color:transparent;background:none}
+.seambtn{border:1px solid var(--line);border-radius:0;background:var(--board);font:12px var(--mono);padding:1px 8px;color:var(--muted)}
+.seambtn.warn{color:var(--accent-text);border-color:var(--accent)}
+.seambtn.ok{color:var(--ok)}
+.maplist{margin:0;padding:8px 10px;border:1px dashed var(--line);border-radius:0;font:11px/1.6 var(--mono);color:var(--muted);background:var(--board)}
+.insp-head{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
+.insp-head small{font:11px var(--mono);color:var(--muted)}
+.pfields{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.pf{display:grid;grid-template-columns:1fr 1.3fr;align-items:center;gap:8px;font:12px var(--mono);color:var(--muted)}
+.pf input,.pf select{padding:5px 7px;border:1px solid var(--line);border-radius:0;background:var(--board);font:13px var(--mono);width:100%;min-width:0}
+.pf.bool input{width:18px;height:18px;justify-self:start}
+.pf .set{color:var(--accent-text)}
+.props{display:flex;flex-direction:column;gap:6px}
+.prow{display:grid;grid-template-columns:1.2fr 96px 1fr 32px;gap:6px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:0;background:var(--board)}
+.prow input,.prow select{padding:5px 7px;border:1px solid var(--line);border-radius:0;background:var(--panel);font:12px var(--mono);width:100%;min-width:0}
+.prow input[type="checkbox"]{width:18px;height:18px}
+.prow .opts{grid-column:1 / -1}
+.prow .x{border:0;background:none;color:var(--muted);font-size:18px;line-height:1;padding:4px}
+.prow .x:hover{color:var(--accent-text)}
+@media (max-width:520px){.prow{grid-template-columns:1fr 1fr 32px}.prow .dflt{grid-column:1 / 3}}
+.tool{padding:7px 4px;border:1px solid var(--line);border-radius:0;background:var(--board);font-weight:500;font-size:13px}
+.tool[aria-pressed="true"]{background:var(--ink);color:var(--board);border-color:var(--ink)}
+.rotrow{display:flex;gap:4px;margin-top:4px}
+.rotrow .btn{flex:1;justify-content:center}
+.rotval{font:12px var(--mono);color:var(--muted)}
+.parts{display:flex;flex-direction:column;gap:4px}
+.part{display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:10px;padding:6px 6px 6px 8px;border:1px solid var(--line);border-radius:0;background:var(--board);text-align:left;width:100%}
+.part[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 3px 0 0 var(--ink)}
+.part .pname{font-weight:700;letter-spacing:-.01em;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.part .pmeta{font:11px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.part .ptext{min-width:0}
+.fp{display:grid;gap:1px;justify-self:center}
+.fp i{display:block;width:8px;height:8px;border-radius:0}
+.edit{border:0;background:none;color:var(--muted);padding:4px 6px;border-radius:0;font-size:12px}
+.edit:hover{color:var(--ink);background:var(--paper)}
+.field{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.field label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.field input{padding:5px 7px;border:1px solid var(--line);border-radius:0;background:var(--board);font:13px var(--mono);width:100%}
+.keys{font:12px/1.7 var(--mono);color:var(--muted);margin:0;padding:0;list-style:none}
+.keys b{color:var(--ink);font-weight:500;display:inline-block;min-width:76px}
+.levels{display:flex;flex-direction:column;gap:4px}
+.lvl{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:6px 8px;border:1px solid var(--line);border-radius:0;background:var(--board);text-align:left;width:100%}
+.lvl[aria-current="true"]{border-color:var(--ink)}
+.lvl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.lvl small{font:11px var(--mono);color:var(--muted);white-space:nowrap}
+.note{font-size:12px;color:var(--muted);margin:0}
+.lvlbtns{display:flex;gap:4px;margin-top:6px}
+.lvlbtns .btn{flex:1 1 auto;min-width:0;justify-content:center;padding:6px 6px;overflow:hidden;text-overflow:ellipsis}
+
+/* stage */
+.stage{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+.canvas-wrap{flex:1;position:relative;min-height:0;background:var(--paper)}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.status{display:flex;gap:16px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid var(--line);background:var(--panel);font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.status b{color:var(--ink);font-weight:500}
+.zoom{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:4px}
+.zoom .btn{width:36px;height:36px;justify-content:center;padding:0;font-weight:700}
+.hint{position:absolute;left:12px;top:12px;font:12px var(--mono);color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:0;padding:4px 8px;pointer-events:none}
+.hint.bad{color:var(--accent-text);border-color:var(--accent)}
+
+/* modal */
+.scrim{position:fixed;inset:0;background:rgba(10,12,14,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
+.scrim.open{display:flex}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:16px;width:min(560px,100%);max-height:100%;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.modal h3{margin:0;font:700 16px var(--display);text-wrap:balance}
+.modal p{margin:0;color:var(--muted)}
+.modal textarea{width:100%;min-height:220px;padding:10px;border:1px solid var(--line);border-radius:0;background:var(--board);font:12px/1.5 var(--mono);resize:vertical}
+.modal .row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.modal .err{color:var(--accent-text);font-size:13px;min-height:1em}
+.modal .field{grid-template-columns:1fr 1fr}
+.modal .field .wide{grid-column:1 / -1}
+.modal input[type="color"]{height:32px;padding:2px}
+.checklist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;font:12px/1.45 var(--mono)}
+.checklist li{display:grid;grid-template-columns:16px 1fr;gap:6px;color:var(--ink);overflow-wrap:anywhere}
+.checklist li::before{content:"✓";color:var(--ok)}
+.checklist li.bad::before{content:"!";color:var(--accent-text);font-weight:700}
+.projbox{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:0;background:var(--board)}
+
+@media (max-width:760px){
+  body{overflow:auto}
+  .main{grid-template-columns:1fr;grid-template-rows:62vh auto}
+  .stage{order:1;min-height:62vh}
+  .side{order:2;border-right:0;border-top:1px solid var(--line)}
+  .parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .name{width:140px}
+  .keys{display:none}
+}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand" title="Floor Plan Level Editor · Odd Pixel">
+    <svg viewBox="0 0 128 128" aria-hidden="true"><path d="M0 28 H80 V48 H100 V128 H0 Z" fill="currentColor"/><rect x="108" y="0" width="20" height="20" fill="var(--accent)"/></svg>
+    <span>Floor Plan</span><small>Odd Pixel</small>
+  </div>
+  <input id="levelName" class="name" aria-label="Level name" spellcheck="false">
+  <div class="floors" id="floors" aria-label="Floors"></div>
+  <button class="btn" id="addFloor" title="Add a floor above">+ Floor</button>
+  <div class="grow"></div>
+  <span class="sync" id="sync">Saved in this browser</span>
+  <button class="btn" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+  <button class="btn" id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+  <button class="btn icon" id="themeBtn" title="Switch to dark mode" aria-label="Switch to dark mode">
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+  </button>
+  <button class="btn" id="installBtn" hidden title="Install this editor as an app on this computer">Install as app</button>
+  <button class="btn" id="importBtn">Import</button>
+  <button class="btn primary" id="exportBtn">Export for Godot</button>
+</header>
+
+<div class="main">
+  <aside class="side">
+    <section>
+      <h2>Tool</h2>
+      <div class="tools">
+        <button class="tool" data-tool="place" aria-pressed="true">Place</button>
+        <button class="tool" data-tool="select" aria-pressed="false">Select</button>
+        <button class="tool" data-tool="material" aria-pressed="false" title="Paint materials onto pieces (M)">Material</button>
+        <button class="tool" data-tool="erase" aria-pressed="false">Erase</button>
+        <button class="tool" data-tool="pan" aria-pressed="false">Pan</button>
+      </div>
+      <div class="rotrow">
+        <button class="btn" id="rotL" title="Rotate counter-clockwise (Shift+R)">⟲</button>
+        <button class="btn" id="rotR" title="Rotate clockwise (R)">⟳ Rotate</button>
+      </div>
+      <p class="rotval" id="rotVal" style="margin:6px 0 0">Facing north · 0°</p>
+    </section>
+
+    <section id="inspectorSec" hidden>
+      <h2>Selected piece</h2>
+      <div id="inspector"></div>
+    </section>
+
+    <section>
+      <h2>Parts</h2>
+      <div class="parts" id="parts"></div>
+      <button class="btn" id="addPart" style="margin-top:6px;width:100%;justify-content:center">+ New part</button>
+    </section>
+
+    <section>
+      <h2>Materials</h2>
+      <div class="parts" id="materials"></div>
+      <button class="btn" id="addMat" style="margin-top:6px;width:100%;justify-content:center">+ New material</button>
+      <p class="note" style="margin-top:6px">Pick a material, then click or drag over pieces to paint it. Right-click resets a piece to its part's default.</p>
+    </section>
+
+    <section>
+      <h2>Level</h2>
+      <div class="field">
+        <label for="gridW">Grid width (m)<input id="gridW" type="number" min="4" max="256"></label>
+        <label for="gridH">Grid depth (m)<input id="gridH" type="number" min="4" max="256"></label>
+        <label for="floorH">Floor height (m)<input id="floorH" type="number" min="0.5" max="50" step="0.5"></label>
+        <label for="clearFloor">&nbsp;<button class="btn danger" id="clearFloor" style="justify-content:center">Clear floor</button></label>
+      </div>
+      <p class="note" id="gridErr" style="color:var(--accent-text);margin-top:6px"></p>
+    </section>
+
+    <section>
+      <h2>World</h2>
+      <div id="world"></div>
+    </section>
+
+    <section>
+      <h2>My levels</h2>
+      <div class="levels" id="levels"></div>
+      <div class="lvlbtns">
+        <button class="btn" id="newLevel">+ New level</button>
+        <button class="btn" id="dupLevel">Duplicate</button>
+        <button class="btn danger" id="delLevel">Delete</button>
+      </div>
+      <p class="note" id="levelsNote" style="margin-top:6px"></p>
+    </section>
+
+    <section>
+      <h2>Controls</h2>
+      <ul class="keys">
+        <li><b>Click</b>place part</li>
+        <li><b>Drag</b>paint parts</li>
+        <li><b>Right-click</b>erase</li>
+        <li><b>R / ⇧R</b>rotate</li>
+        <li><b>V</b>select a piece</li>
+        <li><b>M</b>paint material</li>
+        <li><b>Del</b>delete selected</li>
+        <li><b>1 – 9</b>pick part</li>
+        <li><b>Alt+click</b>pick from plan</li>
+        <li><b>Space+drag</b>pan</li>
+        <li><b>Wheel</b>zoom</li>
+        <li><b>PgUp/PgDn</b>change floor</li>
+      </ul>
+      <p class="note">On touch: tap to place, drag to pan, pinch to zoom.</p>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div class="canvas-wrap" id="wrap">
+      <canvas id="cv" aria-label="Floor plan grid"></canvas>
+      <div class="hint" id="hint" hidden></div>
+      <div class="zoom">
+        <button class="btn" id="zin" aria-label="Zoom in">+</button>
+        <button class="btn" id="zout" aria-label="Zoom out">−</button>
+        <button class="btn" id="zfit" aria-label="Fit level to view" title="Fit">⤢</button>
+      </div>
+    </div>
+    <div class="status">
+      <span>Floor <b id="stFloor">0</b></span>
+      <span>Pieces <b id="stPieces">0</b></span>
+      <span>Cell <b id="stCell">–</b></span>
+      <span>Grid <b id="stGrid">–</b></span>
+      <button class="seambtn" id="seamBtn" hidden></button>
+      <span class="grow"></span>
+      <span>Colour by</span>
+      <span class="seg"><button data-by="part" aria-pressed="true">Part</button><button data-by="material" aria-pressed="false">Material</button></span>
+    </div>
+  </section>
+</div>
+
+<div class="scrim" id="scrim" role="dialog" aria-modal="true">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script id="desktop-bridge">
+/* Desktop app (Electron): preload.js exposes window.floorplan. Recreate the page capabilities the
+   editor uses (db, user, desktop, downloads) on top of local files, so the editor code is unchanged. */
+if (window.floorplan && !window.claude){
+  const fp = window.floorplan;
+  const snap = (id, body) => ({id, exists: !!body, data: () => body || undefined, metadata: {fromCache: false, hasPendingWrites: false}});
+  const docRef = id => ({
+    id, path: "levels/" + id,
+    get: async () => snap(id, await fp.libGet(id)),
+    set: body => fp.libSet(id, body),
+    update: async body => { const cur = await fp.libGet(id); if (!cur) throw {code: "invalid_argument", message: "Level not found"}; await fp.libSet(id, {...cur, ...body}); },
+    delete: () => fp.libDelete(id)
+  });
+  const query = {
+    orderBy(){ return query; }, limit(){ return query; }, where(){ return query; },
+    async get(){
+      const all = (await fp.libList()).sort((a, b) => (b.body.updated || 0) - (a.body.updated || 0));
+      const docs = all.map(e => snap(e.id, e.body));
+      return {docs, size: docs.length, empty: !docs.length, docChanges: () => []};
+    }
+  };
+  const caps = {
+    db: {collection: () => ({...query, doc: docRef}), doc: path => docRef(String(path).split("/").pop())},
+    user: {id: async () => "local", me: async () => ({id: "local", name: ""}), isOwner: () => true, canEdit: () => true, can: () => true, profiles: async () => ({})},
+    desktop: {
+      install: {state: async () => "unavailable", request: async () => "unavailable"},
+      fs: {exists: p => fp.fsExists(p), mkdir: p => fp.fsMkdir(p), writeFile: (p, d) => fp.fsWrite(p, d), readdir: p => fp.fsReaddir(p)},
+      shell: {showItemInFolder: p => fp.showItem(p)},
+      permissions: {manage: async () => {}},
+      app: {dock: {setIcon: async () => ({written: false})}}
+    },
+    downloads: {save: ({filename, data}) => fp.saveFile(filename, data)}
+  };
+  window.claude = {use: async name => caps[name] || null};
+  window.addEventListener("DOMContentLoaded", () => {
+    const click = id => { const b = document.getElementById(id); if (b && !b.disabled) b.click(); };
+    fp.onMenu(cmd => {
+      const a = document.activeElement, typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+      if (cmd === "undo") typing ? document.execCommand("undo") : click("undo");
+      else if (cmd === "redo") typing ? document.execCommand("redo") : click("redo");
+      else if (cmd === "new-level") click("newLevel");
+      else if (cmd === "export") click("exportBtn");
+      else if (cmd === "import") click("importBtn");
+      else if (cmd === "theme") click("themeBtn");
+    });
+  });
+}
+</script>
+<script id="core">
+/* Pure level logic. Coordinates: x grows east (Godot +X), y grows south (Godot +Z).
+   A piece's x,y is the north-west cell of its footprint after rotation.
+   rot counts clockwise quarter turns seen from above; 0 = front faces north (Godot -Z). */
+const Core = (() => {
+  const norm = r => ((r % 4) + 4) % 4;
+  function footprint(part, rot){ return norm(rot) % 2 ? {w: part.d, h: part.w} : {w: part.w, h: part.d}; }
+  /* Shapes: part.mask is d rows of w "0"/"1" characters (null = every cell filled).
+     maskHas asks whether cell (lx, ly) of the ROTATED footprint is filled. */
+  function maskHas(part, rot, lx, ly){
+    if (!part.mask) return true;
+    const r = norm(rot); let i, j;
+    if (r === 0){ i = lx; j = ly; }
+    else if (r === 1){ i = ly; j = part.d - 1 - lx; }
+    else if (r === 2){ i = part.w - 1 - lx; j = part.d - 1 - ly; }
+    else { i = part.w - 1 - ly; j = lx; }
+    const row = part.mask[j]; return !!row && row[i] === "1";
+  }
+  /* Valid mask for a w x d part, or null for a full rectangle. Throws a readable error if bad. */
+  function cleanMask(raw, w, d){
+    if (raw == null) return null;
+    if (!Array.isArray(raw) || raw.length !== d || raw.some(r => typeof r !== "string" || r.length !== w || /[^01]/.test(r)))
+      throw new Error(`A shape must be ${d} rows of ${w} characters, each 0 or 1.`);
+    if (!raw.some(r => r.includes("1"))) throw new Error("A shape needs at least one filled cell.");
+    if (!raw[0].includes("1") || !raw[d - 1].includes("1") || !raw.some(r => r[0] === "1") || !raw.some(r => r[w - 1] === "1"))
+      throw new Error(`The shape must touch all four sides of its ${w}×${d} box. Make the box smaller instead.`);
+    return raw.every(r => !r.includes("0")) ? null : [...raw];
+  }
+  function cellsOf(piece, part){
+    const f = footprint(part, piece.rot), out = [];
+    for (let j = 0; j < f.h; j++) for (let i = 0; i < f.w; i++) if (maskHas(part, piece.rot, i, j)) out.push([piece.x + i, piece.y + j]);
+    return out;
+  }
+  function pieceAt(pieces, parts, x, y){
+    for (let i = pieces.length - 1; i >= 0; i--){
+      const p = pieces[i], part = parts[p.part]; if (!part) continue;
+      const f = footprint(part, p.rot);
+      if (x >= p.x && x < p.x + f.w && y >= p.y && y < p.y + f.h && maskHas(part, p.rot, x - p.x, y - p.y)) return i;
+    }
+    return -1;
+  }
+  function canPlace(pieces, parts, grid, piece){
+    const part = parts[piece.part]; if (!part) return false;
+    const f = footprint(part, piece.rot);
+    if (piece.x < 0 || piece.y < 0 || piece.x + f.w > grid.w || piece.y + f.h > grid.h) return false;
+    for (const [x, y] of cellsOf(piece, part)) if (pieceAt(pieces, parts, x, y) >= 0) return false;
+    return true;
+  }
+  /* Cursor cell -> anchor so the cursor sits near the middle of the footprint. */
+  function anchorFor(part, rot, cx, cy){
+    const f = footprint(part, rot);
+    return {x: cx - Math.floor((f.w - 1) / 2), y: cy - Math.floor((f.h - 1) / 2)};
+  }
+  function fitsGrid(state, w, h){
+    for (const fl of state.floors) for (const p of fl){
+      const part = state.parts[p.part]; if (!part) continue;
+      const f = footprint(part, p.rot);
+      if (p.x + f.w > w || p.y + f.h > h) return false;
+    }
+    return true;
+  }
+  /* Settings: a part defines fields [{key, type, default, options}], a piece stores only values that differ from the default. */
+  const PROP_TYPES = ["string", "number", "bool", "choice"];
+  const KEY_RE = /^[a-z_][a-z0-9_]*$/;
+  function propFallback(type, options){ return type === "number" ? 0 : type === "bool" ? false : type === "choice" ? (options[0] || "") : ""; }
+  function cleanVal(def, v){
+    if (def.type === "number"){ const n = typeof v === "string" && v.trim() === "" ? NaN : Number(v); return Number.isFinite(n) ? n : undefined; }
+    if (def.type === "bool") return typeof v === "boolean" ? v : v === "true" ? true : v === "false" ? false : undefined;
+    if (def.type === "choice") return def.options.includes(String(v)) ? String(v) : undefined;
+    return v == null ? undefined : String(v);
+  }
+  function cleanProp(raw){
+    if (!raw || !KEY_RE.test(raw.key)) return null;
+    const type = PROP_TYPES.includes(raw.type) ? raw.type : "string";
+    const options = type === "choice" ? [...new Set((raw.options || []).map(o => String(o).trim()).filter(Boolean))] : [];
+    const def = {key: raw.key, type, options};
+    const d = cleanVal(def, raw.default);
+    def.default = d === undefined ? propFallback(type, options) : d;
+    return def;
+  }
+  function pruneProps(piece, part){
+    const src = piece.props || {}, out = {};
+    for (const def of part.props || []){
+      if (!Object.prototype.hasOwnProperty.call(src, def.key)) continue;
+      const v = cleanVal(def, src[def.key]);
+      if (v !== undefined && v !== def.default) out[def.key] = v;
+    }
+    piece.props = out; return piece;
+  }
+  function resolveProps(piece, part){
+    const o = {};
+    for (const d of part.props || []) o[d.key] = Object.prototype.hasOwnProperty.call(piece.props || {}, d.key) ? piece.props[d.key] : d.default;
+    return o;
+  }
+  function cleanMaterial(raw, id){
+    const m = raw || {};
+    const scale = Number(m.uvScale ?? m.uv_scale);
+    return {
+      name: String(m.name || id),
+      color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : "#9aa4ad",
+      folder: String(m.folder || `res://textures/${id}`),
+      uvScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+      mapping: m.mapping === "uv" ? "uv" : "world",
+      height: !!m.height
+    };
+  }
+  /* Worlds: levels laid out as tiles. Tile (x, y) sits x tiles east (+X) and y tiles south (+Z) of tile 0,0. */
+  const SIDES = {n: {dx: 0, dy: -1, opp: "s"}, e: {dx: 1, dy: 0, opp: "w"}, s: {dx: 0, dy: 1, opp: "n"}, w: {dx: -1, dy: 0, opp: "e"}};
+  function cleanWorld(w){
+    if (!w || typeof w !== "object") return null;
+    const name = String(w.name || "").trim(), x = Number(w.x), y = Number(w.y);
+    return name && Number.isInteger(x) && Number.isInteger(y) ? {name: name.slice(0, 60), x, y} : null;
+  }
+  function edgeLen(grid, side){ return side === "n" || side === "s" ? grid.w : grid.h; }
+  /* Positions along one edge (x for n/s, y for e/w) covered by pieces that touch that edge. */
+  function edgeCells(state, floor, side){
+    const set = new Set(), g = state.grid;
+    for (const p of state.floors[floor] || []){
+      const part = state.parts[p.part]; if (!part) continue;
+      for (const [cx, cy] of cellsOf(p, part)){
+        if (side === "n" && cy === 0) set.add(cx);
+        if (side === "s" && cy === g.h - 1) set.add(cx);
+        if (side === "w" && cx === 0) set.add(cy);
+        if (side === "e" && cx === g.w - 1) set.add(cy);
+      }
+    }
+    return set;
+  }
+  /* Compare this level's edge with its neighbour's facing edge on one floor.
+     joined: both sides have a piece; open-here: only the neighbour does; open-there: only this level does. */
+  function seams(state, nb, side, floor){
+    const n = edgeLen(state.grid, side);
+    if (n !== edgeLen(nb.grid, SIDES[side].opp)) return {mismatch: true, segments: []};
+    const a = edgeCells(state, floor, side), b = edgeCells(nb, floor, SIDES[side].opp), segments = [];
+    let seg = null;
+    for (let i = 0; i < n; i++){
+      const st = a.has(i) && b.has(i) ? "joined" : a.has(i) ? "open-there" : b.has(i) ? "open-here" : null;
+      if (seg && seg.status === st){ seg.to = i; continue; }
+      seg = st ? {from: i, to: i, status: st} : null;
+      if (seg) segments.push(seg);
+    }
+    return {mismatch: false, segments};
+  }
+  /* A piece's material: its own override, otherwise its part's default ("" = none). */
+  function materialOf(piece, part){ return piece.material || (part && part.material) || ""; }
+  function normalize(state){
+    state.world = cleanWorld(state.world);
+    const mats = state.materials || {}, order = (state.materialOrder || Object.keys(mats)).filter(id => KEY_RE.test(id) && mats[id]);
+    state.materials = {}; state.materialOrder = [...new Set(order)];
+    for (const id of state.materialOrder) state.materials[id] = cleanMaterial(mats[id], id);
+    for (const id of state.partOrder){
+      const p = state.parts[id]; p.material = state.materials[p.material] ? p.material : "";
+      try { p.mask = cleanMask(p.mask, p.w, p.d); } catch { p.mask = null; }
+    }
+    for (const fl of state.floors) for (const pc of fl){
+      const part = state.parts[pc.part];
+      if (!pc.material || !state.materials[pc.material] || (part && pc.material === part.material)) delete pc.material;
+    }
+    for (const id of state.partOrder){
+      const p = state.parts[id], seen = new Set();
+      p.props = (p.props || []).map(cleanProp).filter(d => d && !seen.has(d.key) && seen.add(d.key));
+    }
+    for (const fl of state.floors) for (const pc of fl){ const part = state.parts[pc.part]; if (part) pruneProps(pc, part); else pc.props = {}; }
+    return state;
+  }
+  function toFile(state){
+    const parts = {};
+    for (const id of state.partOrder){
+      const p = state.parts[id];
+      parts[id] = {name: p.name, size: [p.w, p.d], ...(p.mask ? {shape: [...p.mask]} : {}), scene: p.scene, color: p.color, material: p.material || "",
+        props: (p.props || []).map(d => d.type === "choice" ? {key: d.key, type: d.type, default: d.default, options: [...d.options]} : {key: d.key, type: d.type, default: d.default})};
+    }
+    const materials = {};
+    for (const id of state.materialOrder || []){
+      const m = state.materials[id];
+      materials[id] = {name: m.name, folder: m.folder, uv_scale: m.uvScale, mapping: m.mapping, height: m.height, color: m.color};
+    }
+    const out = {
+      format: "floorplan-level", version: 4, name: state.name,
+      materials,
+      cell_size: 1.0, floor_height: state.floorHeight,
+      grid: {width: state.grid.w, height: state.grid.h},
+      parts,
+      floors: state.floors.map((pieces, index) => ({index, pieces: pieces.map(p => {
+        const o = {part: p.part, x: p.x, y: p.y, rot: norm(p.rot)};
+        if (p.material) o.material = p.material;
+        if (p.props && Object.keys(p.props).length) o.props = {...p.props};
+        return o;
+      })}))
+    };
+    if (state.world) out.world = {name: state.world.name, tile: [state.world.x, state.world.y], tile_size: [state.grid.w, state.grid.h]};
+    return out;
+  }
+  const isInt = v => Number.isInteger(v);
+  function fromFile(obj){
+    if (!obj || typeof obj !== "object") throw new Error("The file is not a JSON object.");
+    if (obj.format !== "floorplan-level") throw new Error('This is not a level file (missing "format": "floorplan-level").');
+    const g = obj.grid || {};
+    if (!isInt(g.width) || !isInt(g.height) || g.width < 1 || g.height < 1) throw new Error("Grid width and height must be whole numbers.");
+    const parts = {}, partOrder = [];
+    for (const [id, p] of Object.entries(obj.parts || {})){
+      const s = p.size || [];
+      if (!isInt(s[0]) || !isInt(s[1]) || s[0] < 1 || s[1] < 1) throw new Error(`Part "${id}" needs a whole-number size of at least 1×1.`);
+      parts[id] = {name: String(p.name || id), w: s[0], d: s[1], scene: String(p.scene || ""), color: /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : "#9aa4ad", props: Array.isArray(p.props) ? p.props : [], material: typeof p.material === "string" ? p.material : ""};
+      try { parts[id].mask = cleanMask(p.shape == null ? null : p.shape, s[0], s[1]); } catch (e) { throw new Error(`Part "${id}": ${e.message}`); }
+      partOrder.push(id);
+    }
+    const floors = [];
+    for (const fl of obj.floors || []){
+      const i = isInt(fl.index) ? fl.index : floors.length;
+      const pieces = [];
+      for (const pc of fl.pieces || []){
+        if (!parts[pc.part]) throw new Error(`A piece uses part "${pc.part}", which the file does not define.`);
+        if (!isInt(pc.x) || !isInt(pc.y)) throw new Error("Piece positions must be whole cells.");
+        pieces.push({part: pc.part, x: pc.x, y: pc.y, rot: norm(isInt(pc.rot) ? pc.rot : 0), props: pc.props && typeof pc.props === "object" ? {...pc.props} : {}, ...(typeof pc.material === "string" && pc.material ? {material: pc.material} : {})});
+      }
+      floors[i] = pieces;
+    }
+    for (let i = 0; i < floors.length; i++) if (!floors[i]) floors[i] = [];
+    if (!floors.length) floors.push([]);
+    return normalize({
+      name: String(obj.name || "Untitled level"),
+      grid: {w: g.width, h: g.height},
+      floorHeight: typeof obj.floor_height === "number" ? obj.floor_height : 3,
+      parts, partOrder, floors,
+      materials: obj.materials && typeof obj.materials === "object" ? obj.materials : {},
+      materialOrder: Object.keys(obj.materials || {}),
+      world: obj.world && Array.isArray(obj.world.tile) ? {name: obj.world.name, x: obj.world.tile[0], y: obj.world.tile[1]} : null
+    });
+  }
+  return {norm, footprint, cellsOf, pieceAt, canPlace, anchorFor, fitsGrid, toFile, fromFile,
+          KEY_RE, cleanVal, cleanProp, pruneProps, resolveProps, normalize, cleanMaterial, materialOf,
+          SIDES, cleanWorld, edgeCells, seams, maskHas, cleanMask};
+})();
+if (typeof module !== "undefined") module.exports = Core;
+</script>
+
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const LS_KEY = "floorplan-editor:v1";
+const IS_APP = !!window.floorplan;
+const SAVED = IS_APP ? "Saved" : "Saved to your account";
+
+/* ---------- default content ---------- */
+function exampleState(){
+  const part = (name, w, d, color, props = []) => ({name, w, d, color, scene: "", props});
+  const parts = {
+    floor_1x1:    part("Floor tile", 1, 1, "#cfc8b8"),
+    wall_1x1:     part("Wall", 1, 1, "#5d6168"),
+    doorway_1x1:  part("Doorway", 1, 1, "#c97a43", [{key: "opens", type: "choice", options: ["inward", "outward", "locked"], default: "inward"}]),
+    corridor_1x3: part("Corridor", 1, 3, "#8ea9a1"),
+    room_2x2:     part("Room 2×2", 2, 2, "#9db2c9"),
+    room_3x2:     part("Room 3×2", 3, 2, "#b5a5c8"),
+    stairs_1x2:   part("Stairs", 1, 2, "#d3b25a"),
+    cross_3x3:    Object.assign(part("Crossroads", 3, 3, "#a3a86b"), {mask: ["010", "111", "010"]}),
+    spawner_1x1:  part("Spawner", 1, 1, "#6f9b5a", [
+      {key: "spawn", type: "choice", options: ["enemy", "item", "player"], default: "enemy"},
+      {key: "count", type: "number", default: 1},
+      {key: "active", type: "bool", default: true}])
+  };
+  const partOrder = Object.keys(parts);
+  for (const id of partOrder) parts[id].scene = `res://parts/${id}.tscn`;
+  const materials = {
+    concrete:      {name: "Concrete", color: "#a19e97", uvScale: 0.5, mapping: "world"},
+    painted_metal: {name: "Painted metal", color: "#4f7396", uvScale: 1, mapping: "uv"},
+    wood_floor:    {name: "Wood floor", color: "#a8794a", uvScale: 0.5, mapping: "world"},
+    tiles:         {name: "White tiles", color: "#dcdcd4", uvScale: 1, mapping: "world"}
+  };
+  for (const id in materials) materials[id].folder = `res://textures/${id}`;
+  parts.wall_1x1.material = "concrete"; parts.floor_1x1.material = "wood_floor";
+  parts.doorway_1x1.material = "painted_metal"; parts.corridor_1x3.material = "concrete";
+  parts.room_2x2.material = "concrete"; parts.room_3x2.material = "concrete"; parts.stairs_1x2.material = "concrete"; parts.cross_3x3.material = "concrete";
+  const P = (part, x, y, rot = 0, props = {}) => ({part, x, y, rot, props});
+  return Core.normalize({
+    name: "Example level", grid: {w: 24, h: 16}, floorHeight: 3, parts, partOrder, materials, materialOrder: Object.keys(materials),
+    floors: [
+      [P("wall_1x1",4,3),P("wall_1x1",5,3),P("wall_1x1",6,3),
+       P("room_3x2",4,4),P("doorway_1x1",7,5,1,{opens: "outward"}),P("corridor_1x3",8,5,1),
+       Object.assign(P("room_2x2",11,4), {material: "tiles"}),P("cross_3x3",15,9),P("cross_3x3",17,10),P("stairs_1x2",12,6,2),P("floor_1x1",4,6),P("floor_1x1",5,6),P("floor_1x1",6,6),
+       P("spawner_1x1",2,5,0,{spawn: "player"}),P("spawner_1x1",14,5,0,{count: 3})],
+      [P("room_2x2",11,6),P("corridor_1x3",10,8,1)]
+    ]
+  });
+}
+/* A new level keeps this level's parts and materials, with nothing placed. */
+function blankFrom(src){ const c = JSON.parse(JSON.stringify(src)); c.name = "Untitled level"; c.floors = [[]]; return c; }
+function blankState(name){
+  const s = exampleState();
+  s.name = name; s.floors = [[]];
+  return s;
+}
+
+/* ---------- state ---------- */
+let S = null, levelId = null;
+const cur = {part: null, rot: 0, tool: "place", floor: 0, material: null, colorBy: "part"};
+const colorByMaterial = () => cur.tool === "material" || cur.colorBy === "material";
+const view = {ox: 40, oy: 40, s: 30};
+let hist = [], fut = [];
+let hover = null, altDown = false, spaceDown = false;
+let sel = null, inspMsg = ""; // sel: {x, y} cell of the selected piece on the current floor
+function selIndex(){ return sel ? Core.pieceAt(S.floors[cur.floor], S.parts, sel.x, sel.y) : -1; }
+
+function lsGet(k){ try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v){ try { localStorage.setItem(k, v); } catch {} }
+
+function newId(){ return "lv-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+/* ---------- history ---------- */
+function snap(){ return JSON.stringify(S); }
+function pushHist(pre){ hist.push(pre); if (hist.length > 150) hist.shift(); fut = []; }
+function commit(fn){ const pre = snap(); if (fn() !== false && snap() !== pre){ pushHist(pre); changed(); } }
+function undo(){ if (!hist.length) return; fut.push(snap()); S = JSON.parse(hist.pop()); changed(true); }
+function redo(){ if (!fut.length) return; hist.push(snap()); S = JSON.parse(fut.pop()); changed(true); }
+
+function changed(full){
+  if (cur.floor >= S.floors.length) cur.floor = S.floors.length - 1;
+  if (!S.parts[cur.part]) cur.part = S.partOrder[0] || null;
+  if (selIndex() < 0) sel = null;
+  if (!S.materials[cur.material]) cur.material = null;
+  computeSeams(); renderTop(); renderParts(); renderMaterials(); renderSettings(); renderWorld(); draw(); scheduleSave();
+}
+
+/* ---------- storage: account (db) with browser fallback ---------- */
+let db = null, uid = null, cloud = false, saveTimer = null, saving = false, dirty = false;
+const levelIndex = new Map(); // id -> {name, updated, world, tx, ty, gw, gh}
+function indexEntry(v){
+  return {name: String(v.name || "Untitled"), updated: v.updated || 0, world: typeof v.world === "string" ? v.world : "",
+          tx: Number.isInteger(v.tx) ? v.tx : 0, ty: Number.isInteger(v.ty) ? v.ty : 0, gw: v.gw || 0, gh: v.gh || 0};
+}
+
+function setSync(text, cls){ const el = $("sync"); el.textContent = text; el.className = "sync " + (cls || ""); }
+
+function scheduleSave(){
+  dirty = true;
+  lsSet(LS_KEY, JSON.stringify({id: levelId, state: S, updated: Date.now(), synced: false}));
+  clearTimeout(saveTimer);
+  if (cloud){ setSync("Saving…"); saveTimer = setTimeout(flush, 1200); }
+}
+async function flush(){
+  if (!cloud || !dirty) return;
+  if (saving){ saveTimer = setTimeout(flush, 600); return; }
+  saving = true; dirty = false;
+  const body = {name: S.name, updated: Date.now(), level: Core.toFile(S),
+    world: S.world ? S.world.name : "", tx: S.world ? S.world.x : 0, ty: S.world ? S.world.y : 0, gw: S.grid.w, gh: S.grid.h};
+  try {
+    await db.collection("data/users/" + uid).doc(levelId).set(body);
+    levelIndex.set(levelId, indexEntry(body)); renderWorld();
+    if (!dirty) lsSet(LS_KEY, JSON.stringify({id: levelId, state: S, updated: body.updated, synced: true}));
+    renderLevels();
+    setSync(dirty ? "Saving…" : SAVED, dirty ? "" : "ok");
+  } catch (e) {
+    dirty = true;
+    if (IS_APP && !(e && e.code)){ setSync("Couldn't save · will retry", "warn"); saveTimer = setTimeout(flush, 5000); }
+    else if (e && e.code === "quota_exceeded") setSync("Storage full: delete old levels", "warn");
+    else if (e && (e.code === "invalid_argument" || e.code === "revoked")) { cloud = false; setSync(IS_APP ? "Can't write to the levels folder" : "Can't save to account here · saved in this browser", "warn"); renderLevels(); }
+    else { setSync("Offline · will retry", "warn"); saveTimer = setTimeout(flush, 5000); }
+  } finally { saving = false; }
+}
+
+async function initCloud(){
+  if (!window.claude || typeof window.claude.use !== "function"){ renderLevels(); return; }
+  try {
+    const [d, u] = await Promise.all([window.claude.use("db"), window.claude.use("user")]);
+    if (!d || !u){ renderLevels(); return; }
+    const id = await u.id();
+    if (!id){ renderLevels(); return; }
+    db = d; uid = id;
+    setSync("Loading levels…");
+    const timer = setTimeout(() => { if (!cloud) setSync("Account storage not reachable yet", "warn"); }, 10000);
+    const res = await db.collection("data/users/" + uid).orderBy("updated", "desc").limit(200).get();
+    clearTimeout(timer);
+    cloud = true;
+    for (const doc of res.docs) levelIndex.set(doc.id, indexEntry(doc.data() || {}));
+    let local = null; try { local = JSON.parse(lsGet(LS_KEY) || "null"); } catch {}
+    const unsyncedLocal = local && local.id === levelId && local.synced === false;
+    const remote = levelIndex.get(levelId);
+    if (remote){
+      // The account copy wins unless this browser holds newer edits that never reached it.
+      if (unsyncedLocal && (local.updated || 0) > remote.updated){ dirty = true; await flush(); }
+      else { dirty = false; await openLevel(levelId); }
+    } else if (!local){
+      // First visit on this device: open the most recent saved level, or save the example.
+      if (res.docs.length) await openLevel(res.docs[0].id);
+      else { dirty = true; await flush(); }
+    } else {
+      dirty = true; await flush();
+    }
+    renderLevels(); loadNeighbors();
+  } catch (e) {
+    setSync("Saved in this browser", "");
+    renderLevels();
+  }
+}
+
+async function openLevel(id){
+  if (!cloud) return;
+  if (dirty) await flush();
+  try {
+    const doc = await db.collection("data/users/" + uid).doc(id).get();
+    if (!doc.exists) { levelIndex.delete(id); renderLevels(); return; }
+    S = Core.fromFile(doc.data().level);
+    levelId = id; hist = []; fut = []; cur.floor = 0;
+    changed(true); fitView(); dirty = false; clearTimeout(saveTimer);
+    lsSet(LS_KEY, JSON.stringify({id: levelId, state: S, updated: doc.data().updated || Date.now(), synced: true}));
+    setSync(SAVED, "ok");
+    loadNeighbors();
+  } catch (e) { setSync("Couldn't open that level", "warn"); }
+}
+
+async function newLevel(state){
+  if (dirty && cloud) await flush();
+  S = state; levelId = newId(); hist = []; fut = []; cur.floor = 0;
+  nbrs = {}; changed(true); fitView();
+  if (cloud){ dirty = true; await flush(); }
+  loadNeighbors();
+}
+
+/* ---------- worlds: neighbouring tiles and seams ---------- */
+const STRIP = 6; // cells of each neighbouring tile shown beyond the edge
+let nbrs = {}, nbTok = 0, seamInfo = {open: [], bySide: {}}, seamCursor = -1, worldMsg = "";
+const nbCache = new Map(); // id -> {updated, state}
+function tileOwner(world, x, y, except = levelId){
+  for (const [id, m] of levelIndex) if (id !== except && m.world === world && m.tx === x && m.ty === y) return id;
+  return null;
+}
+async function loadNeighbors(){
+  const tok = ++nbTok, out = {};
+  if (cloud && S.world){
+    await Promise.all(Object.entries(Core.SIDES).map(async ([side, d]) => {
+      const id = tileOwner(S.world.name, S.world.x + d.dx, S.world.y + d.dy);
+      if (!id) return;
+      const meta = levelIndex.get(id), c = nbCache.get(id);
+      let st = c && c.updated === meta.updated ? c.state : null;
+      if (!st){
+        try {
+          const doc = await db.collection("data/users/" + uid).doc(id).get();
+          if (doc.exists){ st = Core.fromFile(doc.data().level); nbCache.set(id, {updated: meta.updated, state: st}); }
+        } catch {}
+      }
+      if (st) out[side] = {id, name: meta.name, state: st};
+    }));
+  }
+  if (tok !== nbTok) return;
+  nbrs = out; computeSeams(); renderWorld(); draw();
+}
+function computeSeams(){
+  const info = {open: [], bySide: {}};
+  if (S.world) for (const side of Object.keys(Core.SIDES)){
+    const nb = nbrs[side]; if (!nb) continue;
+    const perFloor = []; let mismatch = false;
+    for (let f = 0; f < S.floors.length; f++){
+      const r = Core.seams(S, nb.state, side, f);
+      if (r.mismatch){ mismatch = true; break; }
+      perFloor[f] = r.segments;
+      for (const sg of r.segments) if (sg.status !== "joined") info.open.push({side, floor: f, ...sg});
+    }
+    info.bySide[side] = {mismatch, perFloor};
+  }
+  seamInfo = info; seamCursor = -1; renderSeamStatus();
+}
+function renderSeamStatus(){
+  const b = $("seamBtn");
+  b.hidden = !S.world;
+  if (!S.world) return;
+  const sides = Object.keys(seamInfo.bySide), mism = sides.filter(k => seamInfo.bySide[k].mismatch).length, n = seamInfo.open.length;
+  b.className = "seambtn" + (n || mism ? " warn" : sides.length ? " ok" : "");
+  b.textContent = !sides.length ? "No neighbour tiles yet" : mism ? "⚠ Tile size differs from a neighbour" : n ? `⚠ ${n} open seam${n === 1 ? "" : "s"} · show next` : "✓ All seams joined";
+  b.title = "Solid red: the neighbour has a piece at the edge and this level doesn't. Dashed red: this level has one and the neighbour doesn't. Green: joined.";
+}
+function jumpSeam(){
+  if (!seamInfo.open.length) return;
+  seamCursor = (seamCursor + 1) % seamInfo.open.length;
+  const sg = seamInfo.open[seamCursor], mid = (sg.from + sg.to + 1) / 2;
+  const [cx, cy] = sg.side === "n" ? [mid, 0] : sg.side === "s" ? [mid, S.grid.h] : sg.side === "w" ? [0, mid] : [S.grid.w, mid];
+  cur.floor = sg.floor; sel = null;
+  view.s = Math.max(view.s, 22); view.ox = W / 2 - cx * view.s; view.oy = H / 2 - cy * view.s;
+  renderTop(); draw();
+  $("seamBtn").textContent = `⚠ Seam ${seamCursor + 1} of ${seamInfo.open.length}, F${sg.floor} · ${sg.status === "open-here" ? "piece missing on this side" : "piece missing on the neighbour"} · next`;
+}
+function renderWorld(){
+  const box = $("world"); box.textContent = "";
+  if (!S.world){
+    box.append(el("p", {className: "note", textContent: "Join levels into a bigger map: put this level in a world, then add levels on the tiles around it. Four 256 m tiles make a 512 × 512 m world.", style: "margin-bottom:6px"}));
+    box.append(el("button", {className: "btn", textContent: "Add to a world", onclick: () => worldDialog()}));
+    return;
+  }
+  const w0 = S.world;
+  box.append(el("div", {className: "insp-head"}, el("b", {textContent: w0.name}),
+    el("small", {textContent: `Tile ${w0.x}, ${w0.y} · starts at ${w0.x * S.grid.w}, ${w0.y * S.grid.h} m`})));
+  const tiles = new Map([[`${w0.x},${w0.y}`, {id: levelId, name: S.name}]]);
+  if (cloud) for (const [id, m] of levelIndex) if (id !== levelId && m.world === w0.name) tiles.set(`${m.tx},${m.ty}`, {id, name: m.name});
+  let x0 = w0.x, x1 = w0.x, y0 = w0.y, y1 = w0.y;
+  for (const k of tiles.keys()){ const [x, y] = k.split(",").map(Number); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  x0 = Math.max(x0 - 1, w0.x - 4); x1 = Math.min(x1 + 1, w0.x + 4); y0 = Math.max(y0 - 1, w0.y - 4); y1 = Math.min(y1 + 1, w0.y + 4);
+  const map = el("div", {className: "wmap"}); map.style.gridTemplateColumns = `repeat(${x1 - x0 + 1}, 1fr)`;
+  const has = (x, y) => tiles.has(`${x},${y}`);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++){
+    const t = tiles.get(`${x},${y}`), label = `${x},${y}`;
+    if (t && t.id === levelId) map.append(el("button", {className: "wt cur", textContent: label, title: `${t.name} (open now)`}));
+    else if (t) map.append(el("button", {className: "wt used", textContent: label, title: `Open ${t.name}`, onclick: () => openLevel(t.id)}));
+    else if (cloud && (has(x - 1, y) || has(x + 1, y) || has(x, y - 1) || has(x, y + 1)))
+      map.append(el("button", {className: "wt add", textContent: "+", title: `New level at tile ${label}`, onclick: () => createTile(x, y)}));
+    else map.append(el("span", {className: "wt empty"}));
+  }
+  box.append(map);
+  box.append(el("div", {className: "rotrow"},
+    el("button", {className: "btn", textContent: "Change tile", onclick: () => worldDialog()}),
+    el("button", {className: "btn danger", textContent: "Leave world", onclick: () => { commit(() => { S.world = null; }); nbrs = {}; computeSeams(); renderWorld(); draw(); }})));
+  const note = worldMsg || (cloud ? "Tap a tile to open it, or + to start a new level there with the same parts and materials." : "Neighbouring tiles show here when you open this page signed in to Claude.");
+  box.append(el("p", {className: "note", textContent: note, style: "margin-top:6px"}));
+}
+async function createTile(x, y){
+  const c = blankFrom(S); c.name = `${S.world.name} ${x},${y}`; c.world = {name: S.world.name, x, y};
+  worldMsg = ""; await newLevel(c);
+}
+function worldDialog(){
+  const worlds = [...new Set([...levelIndex.values()].map(m => m.world).filter(Boolean))];
+  const startName = S.world ? S.world.name : worlds[0] || "Main world";
+  let sx = S.world ? S.world.x : 0, sy = S.world ? S.world.y : 0;
+  if (!S.world) outer: for (let r = 0; r < 8; r++) for (let y = 0; y <= r; y++) for (let x = 0; x <= r; x++) if (!tileOwner(startName, x, y)){ sx = x; sy = y; break outer; }
+  openModal(m => {
+    m.append(el("h3", {textContent: S.world ? "Change world tile" : "Put this level in a world"}));
+    m.append(el("p", {textContent: "A world is a set of levels laid out as tiles. Tile 0,0 sits at the world origin, tile 1,0 is one tile east (+X) and tile 0,1 one tile south (+Z). All tiles in a world use the same grid size."}));
+    const f = el("div", {className: "field"});
+    const dl = el("datalist"); dl.id = "worldNames"; for (const w of worlds) dl.append(el("option", {value: w}));
+    const iName = el("input", {value: startName, spellcheck: false}); iName.id = "wd-name"; iName.setAttribute("list", "worldNames");
+    const nl = el("label", {htmlFor: iName.id, className: "wide"}, "World name", iName, dl);
+    const iX = el("input", {type: "number", step: 1, value: sx}); iX.id = "wd-x";
+    const iY = el("input", {type: "number", step: 1, value: sy}); iY.id = "wd-y";
+    f.append(nl, el("label", {htmlFor: iX.id}, "Tile X (east)", iX), el("label", {htmlFor: iY.id}, "Tile Y (south)", iY));
+    m.append(f);
+    const err = el("div", {className: "err"}); m.append(err);
+    m.append(el("div", {className: "row"},
+      el("button", {className: "btn", textContent: "Cancel", onclick: closeModal}),
+      el("button", {className: "btn primary", textContent: "Save", onclick: () => {
+        const name = iName.value.trim(), x = +iX.value, y = +iY.value;
+        if (!name) return err.textContent = "Give the world a name.";
+        if (!Number.isInteger(x) || !Number.isInteger(y) || Math.abs(x) > 99 || Math.abs(y) > 99) return err.textContent = "Tile positions are whole numbers from -99 to 99.";
+        const owner = tileOwner(name, x, y);
+        if (owner) return err.textContent = `Tile ${x},${y} in ${name} is already used by “${levelIndex.get(owner).name}”.`;
+        const other = [...levelIndex.entries()].find(([id, mm]) => id !== levelId && mm.world === name && mm.gw);
+        let grid = null;
+        if (other && (other[1].gw !== S.grid.w || other[1].gh !== S.grid.h)){
+          const {gw, gh} = other[1];
+          if (!Core.fitsGrid(S, gw, gh)) return err.textContent = `Tiles in ${name} are ${gw}×${gh} m. This level is ${S.grid.w}×${S.grid.h} m and has pieces outside that size.`;
+          grid = {w: gw, h: gh};
+        }
+        closeModal();
+        worldMsg = grid ? `Grid resized to ${grid.w}×${grid.h} m to match the other tiles.` : "";
+        commit(() => { S.world = {name, x, y}; if (grid) S.grid = grid; });
+        loadNeighbors();
+      }})));
+  });
+}
+
+async function deleteLevel(){
+  if (!cloud) return;
+  const id = levelId;
+  try { await db.collection("data/users/" + uid).doc(id).delete(); } catch (e) { setSync("Couldn't delete", "warn"); return; }
+  levelIndex.delete(id);
+  const next = [...levelIndex.entries()].sort((a,b) => b[1].updated - a[1].updated)[0];
+  if (next) await openLevel(next[0]); else await newLevel(blankFrom(S));
+  renderLevels();
+}
+
+function renderLevels(){
+  const box = $("levels"); box.textContent = "";
+  $("dupLevel").disabled = $("delLevel").disabled = !cloud;
+  $("newLevel").disabled = !cloud;
+  if (!cloud){
+    $("levelsNote").textContent = "Levels save to your account when you open this page signed in to Claude. Here, your work stays in this browser — use Export to keep a copy.";
+    return;
+  }
+  $("levelsNote").textContent = IS_APP ? "Saved as files in your levels folder (File › Show Levels Folder). Put that folder in Dropbox, OneDrive or Git to use it on several computers."
+    : "Saved privately to your account. Open this page on any device to keep working.";
+  const items = [...levelIndex.entries()].sort((a,b) => b[1].updated - a[1].updated);
+  if (!items.length){ const p = document.createElement("p"); p.className = "note"; p.textContent = "No saved levels yet."; box.append(p); }
+  for (const [id, meta] of items){
+    const b = document.createElement("button");
+    b.className = "lvl"; b.setAttribute("aria-current", id === levelId ? "true" : "false");
+    const n = document.createElement("span"); n.textContent = id === levelId ? S.name : meta.name;
+    const t = document.createElement("small"); t.textContent = ago(meta.updated);
+    b.append(n, t);
+    b.onclick = () => { if (id !== levelId) openLevel(id); };
+    box.append(b);
+  }
+}
+function ago(ms){
+  if (!ms) return "";
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s/60) + " min ago";
+  if (s < 86400) return Math.floor(s/3600) + " h ago";
+  return new Date(ms).toLocaleDateString(undefined, {month: "short", day: "numeric"});
+}
+
+/* ---------- rendering: top bar, palette, settings ---------- */
+function renderTop(){
+  if (document.activeElement !== $("levelName")) $("levelName").value = S.name;
+  const box = $("floors"); box.textContent = "";
+  S.floors.forEach((_, i) => {
+    const b = document.createElement("button");
+    b.className = "floor"; b.textContent = "F" + i;
+    b.title = `Floor ${i} · ${S.floors[i].length} pieces`;
+    b.setAttribute("aria-pressed", i === cur.floor ? "true" : "false");
+    b.onclick = () => { cur.floor = i; sel = null; changed(); };
+    box.append(b);
+  });
+  $("undo").disabled = !hist.length; $("redo").disabled = !fut.length;
+  $("stFloor").textContent = cur.floor;
+  $("stPieces").textContent = S.floors[cur.floor].length;
+  $("stGrid").textContent = `${S.grid.w}×${S.grid.h} m`;
+  document.querySelectorAll(".tool").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === cur.tool ? "true" : "false"));
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", (b.dataset.by === "material") === colorByMaterial() ? "true" : "false"));
+  const dirs = ["north", "east", "south", "west"];
+  $("rotVal").textContent = `Facing ${dirs[cur.rot]} · ${cur.rot * 90}°`;
+  renderInspector();
+}
+
+function fpPreview(part){
+  const size = 36, r = window.devicePixelRatio || 1, c = document.createElement("canvas");
+  c.width = c.height = size * r; c.style.width = c.style.height = size + "px"; c.style.justifySelf = "center";
+  const g = c.getContext("2d"); g.scale(r, r);
+  const n = Math.max(part.w, part.d), cell = Math.min(9, Math.floor((size - 2) / n)), gap = cell >= 5 ? 1 : 0;
+  const ox = Math.floor((size - part.w * cell) / 2), oy = Math.floor((size - part.d * cell) / 2);
+  g.fillStyle = part.color;
+  for (let j = 0; j < part.d; j++) for (let i = 0; i < part.w; i++)
+    if (Core.maskHas(part, 0, i, j)) g.fillRect(ox + i * cell, oy + j * cell, cell - gap, cell - gap);
+  return c;
+}
+function renderParts(){
+  const box = $("parts"); box.textContent = "";
+  S.partOrder.forEach((id, i) => {
+    const p = S.parts[id];
+    const b = document.createElement("button");
+    b.className = "part"; b.setAttribute("aria-pressed", id === cur.part ? "true" : "false");
+    b.title = i < 9 ? `Key ${i + 1}` : "";
+    const t = document.createElement("span"); t.className = "ptext";
+    const n = document.createElement("div"); n.className = "pname"; n.textContent = p.name;
+    const m = document.createElement("div"); m.className = "pmeta"; m.textContent = `${p.w}×${p.d} m · ${p.material && S.materials[p.material] ? S.materials[p.material].name : "no material"}`;
+    t.append(n, m);
+    const e = document.createElement("span"); e.className = "edit"; e.textContent = "Edit"; e.setAttribute("role", "button");
+    e.onclick = ev => { ev.stopPropagation(); partDialog(id); };
+    b.append(fpPreview(p), t, e);
+    b.onclick = () => { cur.part = id; if (cur.tool !== "place") cur.tool = "place"; renderTop(); renderParts(); renderMaterials(); draw(); };
+    box.append(b);
+  });
+}
+function materialUses(id){
+  let n = 0;
+  for (const fl of S.floors) for (const pc of fl) if (Core.materialOf(pc, S.parts[pc.part]) === id) n++;
+  return n;
+}
+function renderMaterials(){
+  const box = $("materials"); box.textContent = "";
+  if (!S.materialOrder.length){ box.append(el("p", {className: "note", textContent: "No materials yet. Add one for each PBR texture set in your project."})); return; }
+  for (const id of S.materialOrder){
+    const m = S.materials[id], uses = materialUses(id);
+    const b = el("button", {className: "part"});
+    b.setAttribute("aria-pressed", id === cur.material && cur.tool === "material" ? "true" : "false");
+    const sw = el("span", {className: "sw"}); sw.style.backgroundColor = m.color;
+    const t = el("span", {className: "ptext"},
+      el("div", {className: "pname", textContent: m.name}),
+      el("div", {className: "pmeta", textContent: `${uses} piece${uses === 1 ? "" : "s"} · ${m.folder.replace(/^res:\/\//, "")}`, title: m.folder}));
+    const e = el("span", {className: "edit", textContent: "Edit"}); e.setAttribute("role", "button");
+    e.onclick = ev => { ev.stopPropagation(); materialDialog(id); };
+    b.append(sw, t, e);
+    b.onclick = () => { cur.material = id; cur.tool = "material"; renderTop(); renderMaterials(); draw(); };
+    box.append(b);
+  }
+}
+function renderSettings(){
+  for (const [id, v] of [["gridW", S.grid.w], ["gridH", S.grid.h], ["floorH", S.floorHeight]])
+    if (document.activeElement !== $(id)) $(id).value = v;
+}
+
+/* ---------- canvas ---------- */
+const cv = $("cv"), ctx = cv.getContext("2d");
+let W = 0, H = 0, dpr = 1;
+function tokens(){
+  const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  return {paper: g("--paper"), board: g("--board"), ink: g("--ink"), muted: g("--muted"), grid: g("--grid"), major: g("--grid-major"), accent: g("--accent"), ok: g("--ok"), mono: g("--mono")};
+}
+function resize(){
+  const r = $("wrap").getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1; W = r.width; H = r.height;
+  cv.width = Math.max(1, Math.round(W * dpr)); cv.height = Math.max(1, Math.round(H * dpr));
+  draw();
+}
+function fitView(){
+  if (!W || !H) return;
+  const pad = 48, extra = S.world ? STRIP * 2 : 0;
+  view.s = Math.max(6, Math.min(80, Math.min((W - pad * 2) / (S.grid.w + extra), (H - pad * 2) / (S.grid.h + extra))));
+  view.ox = Math.round((W - S.grid.w * view.s) / 2);
+  view.oy = Math.round((H - S.grid.h * view.s) / 2);
+  draw();
+}
+function zoomAt(px, py, factor){
+  const ns = Math.max(6, Math.min(120, view.s * factor));
+  const wx = (px - view.ox) / view.s, wy = (py - view.oy) / view.s;
+  view.s = ns; view.ox = px - wx * ns; view.oy = py - wy * ns; draw();
+}
+function cellAt(px, py){ return {x: Math.floor((px - view.ox) / view.s), y: Math.floor((py - view.oy) / view.s)}; }
+
+function luminance(hex){
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+function hexA(hex, a){ const n = parseInt(hex.slice(1), 16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
+
+function drawPiece(t, p, part, mode){
+  const f = Core.footprint(part, p.rot), s = view.s;
+  const x = view.ox + p.x * s, y = view.oy + p.y * s, w = f.w * s, h = f.h * s, ins = Math.min(2, s * 0.06);
+  const cells = part.mask ? Core.cellsOf(p, part) : null;
+  const has = cells ? new Set(cells.map(c => c[0] + "," + c[1])) : null, H = (cx, cy) => has.has(cx + "," + cy);
+  // outline of a shaped piece; off > 0 moves it inside the cells, off < 0 outside
+  const outline = off => {
+    ctx.beginPath();
+    for (const [cx, cy] of cells){
+      const X = view.ox + cx * s, Y = view.oy + cy * s;
+      const e = (nb, diag) => nb ? (diag ? -off : 0) : off;
+      if (!H(cx, cy - 1)){ ctx.moveTo(X + e(H(cx - 1, cy), H(cx - 1, cy - 1)), Y + off); ctx.lineTo(X + s - e(H(cx + 1, cy), H(cx + 1, cy - 1)), Y + off); }
+      if (!H(cx, cy + 1)){ ctx.moveTo(X + e(H(cx - 1, cy), H(cx - 1, cy + 1)), Y + s - off); ctx.lineTo(X + s - e(H(cx + 1, cy), H(cx + 1, cy + 1)), Y + s - off); }
+      if (!H(cx - 1, cy)){ ctx.moveTo(X + off, Y + e(H(cx, cy - 1), H(cx - 1, cy - 1))); ctx.lineTo(X + off, Y + s - e(H(cx, cy + 1), H(cx - 1, cy + 1))); }
+      if (!H(cx + 1, cy)){ ctx.moveTo(X + s - off, Y + e(H(cx, cy - 1), H(cx + 1, cy - 1))); ctx.lineTo(X + s - off, Y + s - e(H(cx, cy + 1), H(cx + 1, cy + 1))); }
+    }
+    ctx.stroke();
+  };
+  const fillCells = () => {
+    for (const [cx, cy] of cells){
+      const l = H(cx - 1, cy) ? 0 : ins, r = H(cx + 1, cy) ? 0 : ins, tp = H(cx, cy - 1) ? 0 : ins, b = H(cx, cy + 1) ? 0 : ins;
+      ctx.fillRect(view.ox + cx * s + l, view.oy + cy * s + tp, s - l - r, s - tp - b);
+    }
+  };
+  if (mode === "below"){
+    ctx.strokeStyle = hexA("#808080", 0.45); ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
+    if (cells) outline(ins + .5); else ctx.strokeRect(x + ins + .5, y + ins + .5, w - ins * 2 - 1, h - ins * 2 - 1);
+    ctx.setLineDash([]);
+    return;
+  }
+  let color = part.color, label = part.name, faded = false;
+  if (colorByMaterial()){
+    const mid = Core.materialOf(p, part), mat = mid && S.materials[mid];
+    if (mat){ color = mat.color; label = mat.name; } else faded = true;
+  }
+  const alpha = mode === "ghost" ? 0.55 : mode === "neighbour" ? 0.4 : faded ? 0.28 : 1;
+  const strokeStyle = mode === "bad" || mode === "hilite" ? t.accent : mode === "selected" ? t.ink : "rgba(0,0,0,.35)";
+  const lineW = mode === "selected" ? 3 : mode === "hilite" ? 2 : 1;
+  const badFill = hexA(t.accent.length === 7 ? t.accent : "#FF5A1F", 0.25);
+  if (cells){
+    ctx.fillStyle = hexA(color, alpha); fillCells();
+    if (mode === "bad"){ ctx.fillStyle = badFill; fillCells(); }
+    ctx.lineWidth = lineW; ctx.strokeStyle = strokeStyle; outline(ins + .5);
+    if (mode === "selected"){ ctx.strokeStyle = t.accent; ctx.lineWidth = 1; outline(-2.5); }
+    if (s >= 14){
+      ctx.strokeStyle = "rgba(0,0,0,.08)"; ctx.lineWidth = 1; ctx.beginPath();
+      for (const [cx, cy] of cells){
+        const X = view.ox + cx * s, Y = view.oy + cy * s;
+        if (H(cx + 1, cy)){ const gx = Math.round(X + s) + .5; ctx.moveTo(gx, Y); ctx.lineTo(gx, Y + s); }
+        if (H(cx, cy + 1)){ const gy = Math.round(Y + s) + .5; ctx.moveTo(X, gy); ctx.lineTo(X + s, gy); }
+      }
+      ctx.stroke();
+    }
+  } else {
+  ctx.fillStyle = hexA(color, alpha);
+  ctx.fillRect(x + ins, y + ins, w - ins * 2, h - ins * 2);
+  ctx.lineWidth = lineW; ctx.strokeStyle = strokeStyle;
+  ctx.strokeRect(x + ins + .5, y + ins + .5, w - ins * 2 - 1, h - ins * 2 - 1);
+  if (mode === "selected"){ ctx.strokeStyle = t.accent; ctx.lineWidth = 1; ctx.strokeRect(x - 2.5, y - 2.5, w + 5, h + 5); }
+  if (mode === "bad"){ ctx.fillStyle = badFill; ctx.fillRect(x + ins, y + ins, w - ins * 2, h - ins * 2); }
+  }
+  // inner cell seams for multi-cell parts
+  if (!cells && (f.w > 1 || f.h > 1) && s >= 14){
+    ctx.strokeStyle = "rgba(0,0,0,.08)"; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 1; i < f.w; i++){ const gx = Math.round(x + i * s) + .5; ctx.moveTo(gx, y + ins); ctx.lineTo(gx, y + h - ins); }
+    for (let j = 1; j < f.h; j++){ const gy = Math.round(y + j * s) + .5; ctx.moveTo(x + ins, gy); ctx.lineTo(x + w - ins, gy); }
+    ctx.stroke();
+  }
+  // front marker: triangle on the facing edge
+  const dirs = [[0,-1],[1,0],[0,1],[-1,0]], [dx, dy] = dirs[Core.norm(p.rot)];
+  const a = Math.max(3, Math.min(7, s * 0.2));
+  let cx = x + w / 2, cy = y + h / 2, hx = w / 2, hy = h / 2, dotX = x, dotY = y, labelX = cx, labelY = cy, showLabel = true;
+  if (cells){
+    // marker on the middle filled cell of the facing edge; dot on the first cell; label on the centre cell
+    const edge = cells.filter(([qx, qy]) => dy < 0 ? qy === p.y : dy > 0 ? qy === p.y + f.h - 1 : dx > 0 ? qx === p.x + f.w - 1 : qx === p.x)
+      .sort((m, n) => m[0] - n[0] || m[1] - n[1]);
+    const mc = edge[Math.floor((edge.length - 1) / 2)];
+    cx = view.ox + (mc[0] + .5) * s; cy = view.oy + (mc[1] + .5) * s; hx = hy = s / 2;
+    dotX = view.ox + cells[0][0] * s; dotY = view.oy + cells[0][1] * s;
+    const mx = p.x + Math.floor((f.w - 1) / 2), my = p.y + Math.floor((f.h - 1) / 2);
+    if (H(mx, my)){ labelX = view.ox + (p.x + f.w / 2) * s; labelY = view.oy + (my + .5) * s; if (!H(mx, my) || f.h % 2 === 0) labelY = view.oy + (my + .5) * s; }
+    else showLabel = false;
+  }
+  const tipx = cx + dx * (hx - ins - a * 0.5), tipy = cy + dy * (hy - ins - a * 0.5);
+  const bx = tipx - dx * a * 1.3, by = tipy - dy * a * 1.3, px = -dy, py = dx;
+  const dark = faded || luminance(color) > 0.55;
+  // dot in the north-west corner: this piece has its own settings
+  if (p.props && Object.keys(p.props).length && mode !== "ghost" && mode !== "bad" && mode !== "neighbour"){
+    const r = Math.max(2.5, Math.min(4.5, s * 0.12));
+    ctx.fillStyle = t.accent; ctx.beginPath(); ctx.arc(dotX + ins + r + 2, dotY + ins + r + 2, r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = dark ? "rgba(0,0,0,.6)" : "rgba(255,255,255,.85)";
+  ctx.beginPath(); ctx.moveTo(tipx, tipy); ctx.lineTo(bx + px * a, by + py * a); ctx.lineTo(bx - px * a, by - py * a); ctx.closePath(); ctx.fill();
+  // label
+  if (showLabel && w >= 44 && h >= 22 && s >= 16 && mode !== "neighbour"){
+    ctx.fillStyle = dark ? "rgba(0,0,0,.78)" : "rgba(255,255,255,.95)";
+    ctx.font = `600 ${Math.min(12, Math.max(10, s * 0.34))}px Archivo, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const full = label; const maxW = w - 12;
+    while (label.length > 1 && ctx.measureText(label).width > maxW) label = label.slice(0, -1);
+    if (label !== full) label = label.slice(0, -1) + "…";
+    ctx.fillText(label, labelX, labelY);
+  }
+}
+
+function draw(){
+  if (!S || !W) return;
+  const t = tokens(), s = view.s, gw = S.grid.w, gh = S.grid.h;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = t.paper; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = t.board; ctx.fillRect(view.ox, view.oy, gw * s, gh * s);
+  // grid: 1 m lines, heavier every 5 m
+  const x0 = Math.max(0, Math.floor(-view.ox / s)), x1 = Math.min(gw, Math.ceil((W - view.ox) / s));
+  const y0 = Math.max(0, Math.floor(-view.oy / s)), y1 = Math.min(gh, Math.ceil((H - view.oy) / s));
+  for (const major of [false, true]){
+    ctx.strokeStyle = major ? t.major : t.grid; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = x0; i <= x1; i++){ if ((i % 5 === 0) !== major) continue; if (!major && s < 7) continue; const x = Math.round(view.ox + i * s) + .5; ctx.moveTo(x, view.oy + y0 * s); ctx.lineTo(x, view.oy + y1 * s); }
+    for (let j = y0; j <= y1; j++){ if ((j % 5 === 0) !== major) continue; if (!major && s < 7) continue; const y = Math.round(view.oy + j * s) + .5; ctx.moveTo(view.ox + x0 * s, y); ctx.lineTo(view.ox + x1 * s, y); }
+    ctx.stroke();
+  }
+  drawNeighbours(t);
+  ctx.strokeStyle = t.ink; ctx.lineWidth = 1.5; ctx.strokeRect(view.ox, view.oy, gw * s, gh * s);
+  drawSeams(t);
+  // axis labels every 5 m
+  ctx.fillStyle = t.muted; ctx.font = `11px "IBM Plex Mono", monospace`;
+  ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+  for (let i = 0; i <= gw; i += 5) ctx.fillText(String(i), view.ox + i * s, view.oy - 4);
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (let j = 0; j <= gh; j += 5) ctx.fillText(String(j), view.ox - 6, view.oy + j * s);
+  ctx.textAlign = "left"; ctx.textBaseline = "top";
+  ctx.fillText("N ↑", view.ox + gw * s + 8, view.oy);
+
+  // floor below as dashed outlines
+  if (cur.floor > 0) for (const p of S.floors[cur.floor - 1]){ const part = S.parts[p.part]; if (part) drawPiece(t, p, part, "below"); }
+  const pieces = S.floors[cur.floor];
+  let hi = -1;
+  if (hover && (cur.tool === "erase" || cur.tool === "select" || cur.tool === "material" || altDown)) hi = Core.pieceAt(pieces, S.parts, hover.x, hover.y);
+  const si = selIndex();
+  pieces.forEach((p, i) => { const part = S.parts[p.part]; if (part) drawPiece(t, p, part, i === si ? "selected" : i === hi ? "hilite" : "solid"); });
+
+  // ghost
+  const hint = $("hint");
+  hint.hidden = true;
+  if (hover && cur.tool === "place" && !altDown && cur.part && S.parts[cur.part]){
+    const part = S.parts[cur.part], a = Core.anchorFor(part, cur.rot, hover.x, hover.y);
+    const piece = {part: cur.part, x: a.x, y: a.y, rot: cur.rot};
+    const ok = Core.canPlace(pieces, S.parts, S.grid, piece);
+    drawPiece(t, piece, part, ok ? "ghost" : "bad");
+    if (!ok && hover.x >= 0 && hover.y >= 0 && hover.x < gw && hover.y < gh){
+      const f = Core.footprint(part, cur.rot);
+      const out = a.x < 0 || a.y < 0 || a.x + f.w > gw || a.y + f.h > gh;
+      hint.textContent = out ? "Doesn't fit inside the grid here" : "Overlaps another part";
+      hint.className = "hint bad"; hint.hidden = false;
+    }
+  }
+  if (hover && cur.tool === "material" && !cur.material){ hint.textContent = "Pick a material in the Materials list first"; hint.className = "hint"; hint.hidden = false; }
+  $("stCell").textContent = hover && hover.x >= 0 && hover.y >= 0 && hover.x < gw && hover.y < gh ? `${hover.x}, ${hover.y}` : "–";
+}
+
+function stripRect(side){
+  const gw = S.grid.w, gh = S.grid.h;
+  return side === "n" ? [0, -STRIP, gw, STRIP] : side === "s" ? [0, gh, gw, STRIP] : side === "w" ? [-STRIP, 0, STRIP, gh] : [gw, 0, STRIP, gh];
+}
+function drawNeighbours(t){
+  if (!S.world) return;
+  const s = view.s;
+  for (const side of Object.keys(Core.SIDES)){
+    const nb = nbrs[side], [rx, ry, rw, rh] = stripRect(side);
+    const X = view.ox + rx * s, Y = view.oy + ry * s, SW = rw * s, SH = rh * s;
+    if (!nb){
+      ctx.strokeStyle = t.grid; ctx.setLineDash([3, 4]); ctx.lineWidth = 1; ctx.strokeRect(X + .5, Y + .5, SW - 1, SH - 1); ctx.setLineDash([]);
+      continue;
+    }
+    const ng = nb.state.grid, offx = side === "w" ? -ng.w : side === "e" ? S.grid.w : 0, offy = side === "n" ? -ng.h : side === "s" ? S.grid.h : 0;
+    ctx.save(); ctx.beginPath(); ctx.rect(X, Y, SW, SH); ctx.clip();
+    ctx.fillStyle = hexA(t.board, 0.55); ctx.fillRect(X, Y, SW, SH);
+    for (const p of nb.state.floors[cur.floor] || []){
+      const part = nb.state.parts[p.part]; if (!part) continue;
+      const f = Core.footprint(part, p.rot), px = p.x + offx, py = p.y + offy;
+      if (px + f.w < rx || px > rx + rw || py + f.h < ry || py > ry + rh) continue;
+      drawPiece(t, {...p, x: px, y: py}, part, "neighbour");
+    }
+    ctx.restore();
+    const d = Core.SIDES[side];
+    ctx.fillStyle = t.muted; ctx.font = `11px "IBM Plex Mono", monospace`;
+    const label = `${nb.name} · tile ${S.world.x + d.dx},${S.world.y + d.dy}`;
+    if (side === "n"){ ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText(label, X + 2, Y - 3); }
+    else if (side === "s"){ ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(label, X + 2, Y + SH + 3); }
+    else { ctx.save(); ctx.translate(side === "w" ? X - 4 : X + SW + 4, Y + 2); ctx.rotate(Math.PI / 2); ctx.textAlign = "left"; ctx.textBaseline = side === "w" ? "bottom" : "top"; ctx.fillText(label, 0, 0); ctx.restore(); }
+  }
+}
+function drawSeams(t){
+  if (!S.world) return;
+  const s = view.s, X0 = view.ox, Y0 = view.oy, X1 = view.ox + S.grid.w * s, Y1 = view.oy + S.grid.h * s;
+  const line = (side, from, to) => {
+    const a = from * s, b = (to + 1) * s;
+    if (side === "n") return [X0 + a, Y0, X0 + b, Y0];
+    if (side === "s") return [X0 + a, Y1, X0 + b, Y1];
+    if (side === "w") return [X0, Y0 + a, X0, Y0 + b];
+    return [X1, Y0 + a, X1, Y0 + b];
+  };
+  const focus = seamCursor >= 0 ? seamInfo.open[seamCursor] : null;
+  for (const [side, info] of Object.entries(seamInfo.bySide)){
+    if (info.mismatch){
+      const [x1, y1, x2, y2] = line(side, 0, Core.SIDES[side].dx ? S.grid.h - 1 : S.grid.w - 1);
+      ctx.strokeStyle = t.accent; ctx.lineWidth = 4; ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+      continue;
+    }
+    for (const sg of info.perFloor[cur.floor] || []){
+      const [x1, y1, x2, y2] = line(side, sg.from, sg.to), open = sg.status !== "joined";
+      ctx.strokeStyle = open ? t.accent : t.ok; ctx.lineWidth = open ? 5 : 3; ctx.lineCap = "butt";
+      ctx.setLineDash(sg.status === "open-there" ? [5, 4] : []);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+      if (open && Math.hypot(x2 - x1, y2 - y1) >= 8){
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, r = 7, isFocus = focus && focus.side === side && focus.floor === cur.floor && focus.from === sg.from;
+        ctx.fillStyle = t.accent; ctx.beginPath(); ctx.arc(mx, my, isFocus ? r + 3 : r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.font = `700 11px Archivo, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("!", mx, my + .5);
+      }
+    }
+  }
+}
+
+/* ---------- editing actions ---------- */
+let stroke = null; // {pre, changed, last}
+function applyAt(c, erase){
+  const pieces = S.floors[cur.floor];
+  if (cur.tool === "material"){
+    const i = Core.pieceAt(pieces, S.parts, c.x, c.y);
+    if (i < 0 || (!erase && !cur.material)) return false;
+    const pc = pieces[i], part = S.parts[pc.part];
+    const want = erase || cur.material === part.material ? undefined : cur.material;
+    if (pc.material === want) return false;
+    markStroke();
+    if (want === undefined) delete pc.material; else pc.material = want;
+    return true;
+  }
+  if (erase){
+    const i = Core.pieceAt(pieces, S.parts, c.x, c.y);
+    if (i >= 0){ markStroke(); pieces.splice(i, 1); return true; }
+    return false;
+  }
+  if (!cur.part) return false;
+  const part = S.parts[cur.part], a = Core.anchorFor(part, cur.rot, c.x, c.y);
+  const piece = {part: cur.part, x: a.x, y: a.y, rot: cur.rot, props: {}};
+  if (!Core.canPlace(pieces, S.parts, S.grid, piece)) return false;
+  markStroke(); pieces.push(piece); return true;
+}
+function beginStroke(){ stroke = {pre: snap(), changed: false, last: null}; }
+function markStroke(){ if (stroke && !stroke.changed){ pushHist(stroke.pre); stroke.changed = true; } }
+function endStroke(){ if (stroke && stroke.changed) changed(); stroke = null; }
+function pick(c){
+  const i = Core.pieceAt(S.floors[cur.floor], S.parts, c.x, c.y);
+  if (i < 0) return;
+  const p = S.floors[cur.floor][i]; cur.part = p.part; cur.rot = p.rot; cur.tool = "place";
+  renderTop(); renderParts(); draw();
+}
+function rotate(dir){
+  if (cur.tool === "select" && selIndex() >= 0){ rotateSelected(dir); return; }
+  cur.rot = Core.norm(cur.rot + dir); renderTop(); draw();
+}
+function selectAt(c){
+  const i = Core.pieceAt(S.floors[cur.floor], S.parts, c.x, c.y);
+  sel = i >= 0 ? {x: S.floors[cur.floor][i].x, y: S.floors[cur.floor][i].y} : null;
+  inspMsg = ""; renderInspector(); draw();
+}
+function rotateSelected(dir = 1){
+  const pieces = S.floors[cur.floor], i = selIndex(); if (i < 0) return;
+  const pc = pieces[i], nr = Core.norm(pc.rot + dir);
+  const others = pieces.filter((_, j) => j !== i);
+  if (!Core.canPlace(others, S.parts, S.grid, {...pc, rot: nr})){ inspMsg = "No room to rotate it here."; renderInspector(); return; }
+  inspMsg = ""; commit(() => { pc.rot = nr; });
+}
+function deleteSelected(){
+  const i = selIndex(); if (i < 0) return;
+  commit(() => { S.floors[cur.floor].splice(i, 1); }); sel = null; renderInspector(); draw();
+}
+function setPieceProp(def, raw){
+  const i = selIndex(); if (i < 0) return;
+  const pc = S.floors[cur.floor][i], v = Core.cleanVal(def, raw);
+  if (v === undefined){ inspMsg = `“${raw}” isn't a valid ${def.type} for ${def.key}.`; renderInspector(); return; }
+  inspMsg = "";
+  commit(() => { pc.props = {...pc.props, [def.key]: v}; Core.pruneProps(pc, S.parts[pc.part]); });
+  renderInspector();
+}
+function renderInspector(){
+  const box = $("inspector"), sec = $("inspectorSec");
+  const act = document.activeElement, focusId = act && box.contains(act) ? act.id : null;
+  box.textContent = "";
+  const i = selIndex();
+  sec.hidden = i < 0 && cur.tool !== "select";
+  if (i < 0){ box.append(el("p", {className: "note", textContent: "Click a piece on the plan to see and change its settings."})); return; }
+  const pc = S.floors[cur.floor][i], part = S.parts[pc.part];
+  if (!pc.props) pc.props = {};
+  const dirs = ["north", "east", "south", "west"];
+  box.append(el("div", {className: "insp-head"}, el("b", {textContent: part.name}),
+    el("small", {textContent: `Cell ${pc.x}, ${pc.y} · F${cur.floor} · faces ${dirs[pc.rot]}`})));
+  {
+    const mf = el("div", {className: "pfields"});
+    const ms = el("select"); ms.id = "pp--material";
+    const def = part.material && S.materials[part.material] ? S.materials[part.material].name : "none";
+    ms.append(el("option", {value: "", textContent: `Part default (${def})`, selected: !pc.material}));
+    for (const id of S.materialOrder) ms.append(el("option", {value: id, textContent: S.materials[id].name, selected: pc.material === id}));
+    ms.addEventListener("change", () => commit(() => { if (!ms.value || ms.value === part.material) delete pc.material; else pc.material = ms.value; }));
+    const name = el("span", {textContent: "material"});
+    if (pc.material) name.append(" ", el("span", {className: "set", textContent: "●", title: "Changed from the part's default"}));
+    mf.append(el("label", {htmlFor: ms.id, className: "pf"}, name, ms));
+    box.append(mf);
+  }
+  if (!part.props.length) box.append(el("p", {className: "note", textContent: `${part.name} has no settings yet. Use Edit on the part to add some, like a door's opening direction.`, style: "margin-bottom:8px"}));
+  const f = el("div", {className: "pfields"});
+  for (const def of part.props){
+    const own = Object.prototype.hasOwnProperty.call(pc.props, def.key), val = own ? pc.props[def.key] : def.default;
+    let input;
+    if (def.type === "bool") input = el("input", {type: "checkbox", checked: !!val});
+    else if (def.type === "choice"){ input = el("select"); for (const o of def.options) input.append(el("option", {value: o, textContent: o, selected: o === val})); }
+    else input = el("input", {type: def.type === "number" ? "number" : "text", value: String(val), step: "any", spellcheck: false});
+    input.id = "pp-" + def.key;
+    input.addEventListener("change", () => setPieceProp(def, def.type === "bool" ? input.checked : input.value));
+    const name = el("span", {textContent: def.key});
+    if (own){ name.append(" ", el("span", {className: "set", textContent: "●", title: "Changed from the part's default"})); }
+    f.append(el("label", {htmlFor: input.id, className: def.type === "bool" ? "pf bool" : "pf"}, name, input));
+  }
+  if (part.props.length) box.append(f);
+  const row = el("div", {className: "rotrow"});
+  row.append(el("button", {className: "btn", textContent: "⟳ Rotate", onclick: () => rotateSelected(1)}));
+  if (Object.keys(pc.props).length || pc.material) row.append(el("button", {className: "btn", textContent: "Reset", title: "Use the part's default settings and material", onclick: () => commit(() => { pc.props = {}; delete pc.material; })}));
+  row.append(el("button", {className: "btn danger", textContent: "Delete", onclick: deleteSelected}));
+  box.append(row);
+  if (inspMsg) box.append(el("p", {className: "note", textContent: inspMsg, style: "color:var(--accent-text);margin-top:6px"}));
+  if (focusId && $(focusId)) $(focusId).focus();
+}
+
+/* ---------- pointer input ---------- */
+const ptrs = new Map(); let gesture = null;
+const pos = e => { const r = cv.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId);
+  const p = pos(e); ptrs.set(e.pointerId, p);
+  if (ptrs.size === 2){
+    if (stroke){ endStroke(); }
+    const [a, b] = [...ptrs.values()];
+    gesture = {type: "pinch", d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, s: view.s, ox: view.ox, oy: view.oy};
+    return;
+  }
+  if (ptrs.size > 2) return;
+  if (cur.tool === "pan" || e.button === 1 || spaceDown){ gesture = {type: "pan", x: p.x, y: p.y, ox: view.ox, oy: view.oy}; return; }
+  const c = cellAt(p.x, p.y);
+  if (e.altKey){ pick(c); gesture = null; return; }
+  if (cur.tool === "select" && e.button !== 2){
+    if (e.pointerType === "touch"){ gesture = {type: "tap", select: true, x: p.x, y: p.y, ox: view.ox, oy: view.oy}; return; }
+    selectAt(c); gesture = null; return;
+  }
+  const erase = cur.tool === "erase" || e.button === 2;
+  if (e.pointerType === "touch"){ hover = c; gesture = {type: "tap", erase, x: p.x, y: p.y, ox: view.ox, oy: view.oy}; draw(); return; }
+  beginStroke(); gesture = {type: "paint", erase};
+  applyAt(c, erase); stroke.last = c.x + "," + c.y; draw();
+});
+cv.addEventListener("pointermove", e => {
+  const p = pos(e);
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
+  if (gesture && gesture.type === "pinch" && ptrs.size >= 2){
+    const [a, b] = [...ptrs.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const ns = Math.max(6, Math.min(120, gesture.s * d / Math.max(1, gesture.d)));
+    const wx = (gesture.mx - gesture.ox) / gesture.s, wy = (gesture.my - gesture.oy) / gesture.s;
+    view.s = ns; view.ox = mx - wx * ns; view.oy = my - wy * ns; hover = null; draw(); return;
+  }
+  if (gesture && gesture.type === "tap"){
+    if (Math.hypot(p.x - gesture.x, p.y - gesture.y) > 8) gesture = {type: "pan", x: gesture.x, y: gesture.y, ox: gesture.ox, oy: gesture.oy};
+    else return;
+  }
+  if (gesture && gesture.type === "pan"){ view.ox = gesture.ox + (p.x - gesture.x); view.oy = gesture.oy + (p.y - gesture.y); draw(); return; }
+  if (e.pointerType !== "touch"){
+    const c = cellAt(p.x, p.y);
+    if (!hover || c.x !== hover.x || c.y !== hover.y){
+      hover = c;
+      if (gesture && gesture.type === "paint"){ const k = c.x + "," + c.y; if (k !== stroke.last){ stroke.last = k; applyAt(c, gesture.erase); } }
+      draw();
+    }
+  }
+});
+function endPointer(e){
+  const had = ptrs.has(e.pointerId); ptrs.delete(e.pointerId);
+  if (!had) return;
+  if (gesture && gesture.type === "tap" && gesture.select && e.type === "pointerup"){
+    selectAt(cellAt(gesture.x, gesture.y));
+  } else if (gesture && gesture.type === "tap" && e.type === "pointerup"){
+    beginStroke(); applyAt(cellAt(gesture.x, gesture.y), gesture.erase); endStroke(); draw();
+  } else if (gesture && gesture.type === "paint"){ endStroke(); renderTop(); }
+  if (ptrs.size === 0) gesture = null;
+  else if (gesture && gesture.type === "pinch") gesture = {type: "none"};
+}
+cv.addEventListener("pointerup", endPointer);
+cv.addEventListener("pointercancel", endPointer);
+cv.addEventListener("pointerleave", e => { if (e.pointerType !== "touch" && !ptrs.size){ hover = null; draw(); } });
+cv.addEventListener("wheel", e => {
+  e.preventDefault(); const p = pos(e);
+  if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)));
+  else { view.ox -= e.deltaX; draw(); }
+}, {passive: false});
+
+/* ---------- keyboard ---------- */
+const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"); };
+window.addEventListener("keydown", e => {
+  if (e.key === "Alt"){ altDown = true; draw(); }
+  if ($("scrim").classList.contains("open")){ if (e.key === "Escape") closeModal(); return; }
+  if (typing()) return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && k === "z"){ e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && k === "y"){ e.preventDefault(); redo(); return; }
+  if (mod) return;
+  if (k === "r"){ rotate(e.shiftKey ? -1 : 1); }
+  else if (k === "e"){ cur.tool = "erase"; renderTop(); draw(); }
+  else if (k === "b" || k === "p"){ cur.tool = "place"; renderTop(); draw(); }
+  else if (k === "h"){ cur.tool = "pan"; renderTop(); }
+  else if (k === "v" || k === "s"){ cur.tool = "select"; renderTop(); draw(); }
+  else if (k === "m"){ cur.tool = "material"; if (!cur.material) cur.material = S.materialOrder[0] || null; renderTop(); renderMaterials(); draw(); }
+  else if ((e.key === "Delete" || e.key === "Backspace") && selIndex() >= 0){ e.preventDefault(); deleteSelected(); }
+  else if (e.key === "Escape" && sel){ sel = null; renderInspector(); draw(); }
+  else if (k === " "){ spaceDown = true; e.preventDefault(); }
+  else if (/^[1-9]$/.test(k)){ const id = S.partOrder[+k - 1]; if (id){ cur.part = id; cur.tool = "place"; renderTop(); renderParts(); draw(); } }
+  else if (e.key === "PageUp"){ e.preventDefault(); if (cur.floor < S.floors.length - 1){ cur.floor++; sel = null; changed(); } }
+  else if (e.key === "PageDown"){ e.preventDefault(); if (cur.floor > 0){ cur.floor--; sel = null; changed(); } }
+  else if (k === "f"){ fitView(); }
+});
+window.addEventListener("keyup", e => { if (e.key === "Alt"){ altDown = false; draw(); } if (e.key === " ") spaceDown = false; });
+window.addEventListener("blur", () => { altDown = spaceDown = false; });
+
+/* ---------- modal helpers ---------- */
+function openModal(build){ const m = $("modal"); m.textContent = ""; build(m); $("scrim").classList.add("open"); const f = m.querySelector("input,textarea,button"); if (f) f.focus(); }
+function closeModal(){ $("scrim").classList.remove("open"); }
+$("scrim").addEventListener("pointerdown", e => { if (e.target === $("scrim")) closeModal(); });
+function el(tag, props = {}, ...kids){ const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) n.append(k); return n; }
+function confirmDialog(title, msg, okLabel, onOk){
+  openModal(m => {
+    m.append(el("h3", {textContent: title}), el("p", {textContent: msg}));
+    const ok = el("button", {className: "btn primary", textContent: okLabel, onclick: () => { closeModal(); onOk(); }});
+    m.append(el("div", {className: "row"}, el("button", {className: "btn", textContent: "Cancel", onclick: closeModal}), ok));
+  });
+}
+
+/* ---------- part editor ---------- */
+function partDialog(id){
+  const isNew = !id;
+  const p = isNew ? {name: "", w: 1, d: 1, color: "#7fa3b8", scene: "", props: []} : S.parts[id];
+  openModal(m => {
+    m.append(el("h3", {textContent: isNew ? "New part" : `Edit ${p.name}`}));
+    m.append(el("p", {textContent: "Width runs east–west (Godot X), depth north–south (Godot Z). The part's front faces north when unrotated."}));
+    const f = el("div", {className: "field"});
+    const inp = (lbl, key, attrs, wide) => { const i = el("input", attrs); i.id = "pd-" + key; const l = el("label", {htmlFor: i.id}, lbl, i); if (wide) l.className = "wide"; f.append(l); return i; };
+    const iName = inp("Name", "name", {value: p.name, placeholder: "Room 4×2"}, true);
+    const iId = inp("ID (used in the file)", "id", {value: id || "", placeholder: "room_4x2", spellcheck: false}, true);
+    const iW = inp("Width (cells)", "w", {type: "number", min: 1, max: 32, value: p.w});
+    const iD = inp("Depth (cells)", "d", {type: "number", min: 1, max: 32, value: p.d});
+    // shape: grid of cells inside the width x depth box
+    let grid = Array.from({length: p.d}, (_, j) => Array.from({length: p.w}, (_, i) => p.mask ? +(p.mask[j][i] === "1") : 1));
+    const shapeWrap = el("div", {className: "wide"});
+    shapeWrap.append(el("div", {textContent: "Shape · click or drag cells to fill or empty them. Front faces up (north).", style: "font-size:12px;color:var(--muted);margin-bottom:4px"}));
+    const shapeCv = el("canvas", {style: "display:block;touch-action:none;cursor:pointer;max-width:100%"});
+    shapeCv.setAttribute("aria-label", "Part shape");
+    const presets = el("div", {className: "rotrow", style: "margin-top:6px;flex-wrap:wrap"});
+    shapeWrap.append(shapeCv, presets);
+    const dims = () => ({w: Math.max(1, Math.min(32, Math.round(+iW.value) || 1)), d: Math.max(1, Math.min(32, Math.round(+iD.value) || 1))});
+    const resizeGrid = () => {
+      const {w, d} = dims();
+      grid = Array.from({length: d}, (_, j) => Array.from({length: w}, (_, i) => grid[j] && grid[j][i] !== undefined ? grid[j][i] : 1));
+      drawShape();
+    };
+    const drawShape = () => {
+      const {w, d} = dims(), cs = Math.max(8, Math.min(28, Math.floor(300 / Math.max(w, d)))), r = window.devicePixelRatio || 1;
+      shapeCv.width = w * cs * r; shapeCv.height = d * cs * r; shapeCv.style.width = w * cs + "px"; shapeCv.style.height = d * cs + "px";
+      shapeCv.dataset.cs = cs;
+      const g = shapeCv.getContext("2d"), tk = tokens(); g.setTransform(r, 0, 0, r, 0, 0);
+      g.fillStyle = tk.board; g.fillRect(0, 0, w * cs, d * cs);
+      for (let j = 0; j < d; j++) for (let i = 0; i < w; i++){
+        if (grid[j][i]){ g.fillStyle = iColor.value; g.fillRect(i * cs + 1, j * cs + 1, cs - 2, cs - 2); }
+        else { g.strokeStyle = tk.grid; g.strokeRect(i * cs + .5, j * cs + .5, cs - 1, cs - 1); }
+      }
+      g.fillStyle = tk.ink; g.beginPath(); const mx = w * cs / 2; g.moveTo(mx, 2); g.lineTo(mx - 5, 9); g.lineTo(mx + 5, 9); g.closePath(); g.fill();
+    };
+    let paintVal = null;
+    const cellFromEvent = e => { const b = shapeCv.getBoundingClientRect(), cs = +shapeCv.dataset.cs; return [Math.floor((e.clientX - b.left) / cs), Math.floor((e.clientY - b.top) / cs)]; };
+    const paintCell = e => { const [i, j] = cellFromEvent(e); if (grid[j] && grid[j][i] !== undefined && grid[j][i] !== paintVal){ grid[j][i] = paintVal; drawShape(); } };
+    shapeCv.addEventListener("pointerdown", e => { shapeCv.setPointerCapture(e.pointerId); const [i, j] = cellFromEvent(e); if (!grid[j] || grid[j][i] === undefined) return; paintVal = grid[j][i] ? 0 : 1; paintCell(e); });
+    shapeCv.addEventListener("pointermove", e => { if (paintVal !== null) paintCell(e); });
+    const endPaint = () => { paintVal = null; };
+    shapeCv.addEventListener("pointerup", endPaint); shapeCv.addEventListener("pointercancel", endPaint);
+    const band = (n, k) => Math.abs(k - (n - 1) / 2) < (n % 2 ? 0.5 : 1);
+    const setShape = fn => { const {w, d} = dims(); grid = Array.from({length: d}, (_, j) => Array.from({length: w}, (_, i) => fn(i, j, w, d) ? 1 : 0)); drawShape(); };
+    for (const [label, fn] of [
+      ["Full", () => true],
+      ["Cross", (i, j, w, d) => band(w, i) || band(d, j)],
+      ["T", (i, j, w, d) => j === 0 || band(w, i)],
+      ["L", (i, j, w, d) => i === 0 || j === d - 1]
+    ]) presets.append(el("button", {className: "btn", textContent: label, onclick: () => setShape(fn)}));
+    iW.addEventListener("input", resizeGrid); iD.addEventListener("input", resizeGrid);
+    const iScene = inp("Godot scene", "scene", {value: p.scene, placeholder: "res://parts/room_4x2.tscn", spellcheck: false}, true);
+    const iColor = inp("Colour on plan", "color", {type: "color", value: p.color});
+    f.append(shapeWrap); iColor.addEventListener("input", () => drawShape());
+    const iMat = el("select"); iMat.id = "pd-material";
+    iMat.append(el("option", {value: "", textContent: "None (keep the scene's own)"}));
+    for (const mid of S.materialOrder) iMat.append(el("option", {value: mid, textContent: S.materials[mid].name, selected: mid === p.material}));
+    f.append(el("label", {htmlFor: iMat.id}, "Default material", iMat));
+    m.append(f); drawShape();
+    let idTouched = !isNew;
+    iId.addEventListener("input", () => idTouched = true);
+    iName.addEventListener("input", () => { if (!idTouched){ iId.value = iName.value.toLowerCase().replace(/×/g, "x").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""); if (!iScene.dataset.touched) iScene.value = iId.value ? `res://parts/${iId.value}.tscn` : ""; } });
+    iScene.addEventListener("input", () => iScene.dataset.touched = "1");
+
+    // settings each placed piece can change
+    const props = (p.props || []).map(d => ({...d, options: [...(d.options || [])]}));
+    m.append(el("h3", {textContent: "Piece settings", style: "font-size:14px;margin-top:4px"}));
+    m.append(el("p", {textContent: "Every placed piece can change these, for example which way a door opens. In Godot, a setting is copied onto the part scene's root node when it has a property with the same name, and all settings are passed to apply_level_props() if the scene has that function."}));
+    const list = el("div", {className: "props"}); m.append(list);
+    const renderProps = () => {
+      list.textContent = "";
+      props.forEach((d, i) => {
+        const row = el("div", {className: "prow"});
+        const k = el("input", {value: d.key, placeholder: "opens", spellcheck: false, title: "Setting name (matches the Godot property)"});
+        k.id = `pk-${i}`; k.setAttribute("aria-label", "Setting name");
+        k.oninput = () => { d.key = k.value.trim(); };
+        const t = el("select"); t.id = `pt-${i}`; t.setAttribute("aria-label", "Setting type");
+        for (const [v, l] of [["choice", "Choice"], ["number", "Number"], ["bool", "On / off"], ["string", "Text"]]) t.append(el("option", {value: v, textContent: l, selected: v === d.type}));
+        t.onchange = () => { d.type = t.value; d.default = undefined; renderProps(); };
+        let dv;
+        if (d.type === "bool"){ dv = el("input", {type: "checkbox", checked: !!d.default}); dv.onchange = () => { d.default = dv.checked; }; }
+        else if (d.type === "choice"){
+          if (!d.options.includes(d.default)) d.default = d.options[0];
+          dv = el("select"); for (const o of d.options) dv.append(el("option", {value: o, textContent: o, selected: o === d.default}));
+          dv.onchange = () => { d.default = dv.value; };
+        } else {
+          dv = el("input", {type: d.type === "number" ? "number" : "text", value: d.default ?? (d.type === "number" ? 0 : ""), step: "any", placeholder: "default", spellcheck: false});
+          dv.oninput = () => { d.default = d.type === "number" ? (dv.value === "" ? undefined : Number(dv.value)) : dv.value; };
+        }
+        dv.id = `pv-${i}`; dv.title = "Default value"; dv.setAttribute("aria-label", "Default value");
+        const x = el("button", {className: "x", textContent: "×", title: "Remove setting", onclick: () => { props.splice(i, 1); renderProps(); }});
+        row.append(k, t, el("div", {className: "dflt"}, dv), x);
+        if (d.type === "choice"){
+          const o = el("input", {value: d.options.join(", "), placeholder: "Options, comma separated: inward, outward, locked", spellcheck: false, className: "opts"});
+          o.id = `po-${i}`; o.setAttribute("aria-label", "Options");
+          o.onchange = () => { d.options = [...new Set(o.value.split(",").map(v => v.trim()).filter(Boolean))]; renderProps(); };
+          row.append(o);
+        }
+        list.append(row);
+      });
+    };
+    renderProps();
+    m.append(el("button", {className: "btn", textContent: "+ Add setting", style: "align-self:flex-start", onclick: () => {
+      props.push({key: "", type: "choice", options: [], default: undefined}); renderProps();
+      const k = $("pk-" + (props.length - 1)); if (k) k.focus();
+    }}));
+    const err = el("div", {className: "err"}); m.append(err);
+    const row = el("div", {className: "row"});
+    if (!isNew){
+      const uses = S.floors.reduce((n, fl) => n + fl.filter(x => x.part === id).length, 0);
+      row.append(el("button", {className: "btn danger", textContent: "Delete part", onclick: () => {
+        const go = () => commit(() => { S.floors = S.floors.map(fl => fl.filter(x => x.part !== id)); delete S.parts[id]; S.partOrder = S.partOrder.filter(x => x !== id); });
+        if (uses) confirmDialog(`Delete ${p.name}?`, `It is placed ${uses} time${uses === 1 ? "" : "s"} in this level. Those pieces will be removed too.`, "Delete part and pieces", go);
+        else { closeModal(); go(); }
+      }}), el("span", {className: "grow"}));
+    }
+    row.append(el("button", {className: "btn", textContent: "Cancel", onclick: closeModal}));
+    row.append(el("button", {className: "btn primary", textContent: isNew ? "Add part" : "Save", onclick: () => {
+      const nid = iId.value.trim(), w = +iW.value, d = +iD.value;
+      if (!iName.value.trim()) return err.textContent = "Give the part a name.";
+      if (!/^[a-z0-9_]+$/.test(nid)) return err.textContent = "ID can use lowercase letters, digits and underscores only.";
+      if (nid !== id && S.parts[nid]) return err.textContent = `Another part already uses the ID "${nid}".`;
+      if (!Number.isInteger(w) || !Number.isInteger(d) || w < 1 || d < 1 || w > 32 || d > 32) return err.textContent = "Width and depth must be whole cells from 1 to 32.";
+      const seen = new Set(), cleanProps = [];
+      for (const pr of props){
+        if (!Core.KEY_RE.test(pr.key)) return err.textContent = `Setting names use lowercase letters, digits and underscores, and start with a letter: “${pr.key || "(empty)"}” doesn't.`;
+        if (seen.has(pr.key)) return err.textContent = `Two settings are called “${pr.key}”.`;
+        if (pr.type === "choice" && !pr.options.length) return err.textContent = `Give “${pr.key}” at least one option.`;
+        seen.add(pr.key); cleanProps.push(Core.cleanProp(pr));
+      }
+      let mask;
+      try { mask = Core.cleanMask(grid.map(r => r.join("")), w, d); } catch (e) { return err.textContent = e.message; }
+      const np = {name: iName.value.trim(), w, d, mask, color: iColor.value, scene: iScene.value.trim(), props: cleanProps, material: iMat.value};
+      if (!isNew && (w !== p.w || d !== p.d || JSON.stringify(mask) !== JSON.stringify(p.mask || null))){
+        const test = JSON.parse(snap()); test.parts[id] = np;
+        for (const fl of test.floors){ const others = []; for (const pc of fl){ if (!Core.canPlace(others, test.parts, test.grid, pc)) return err.textContent = "The new size or shape would overlap other pieces or leave the grid where this part is already placed. Move those pieces first."; others.push(pc); } }
+      }
+      closeModal();
+      commit(() => {
+        if (isNew){ S.parts[nid] = np; S.partOrder.push(nid); }
+        else {
+          const idx = S.partOrder.indexOf(id); delete S.parts[id]; S.parts[nid] = np; S.partOrder[idx] = nid;
+          if (nid !== id) for (const fl of S.floors) for (const pc of fl) if (pc.part === id) pc.part = nid;
+          for (const fl of S.floors) for (const pc of fl) if (pc.part === nid){ Core.pruneProps(pc, np); if (pc.material === np.material) delete pc.material; }
+        }
+        cur.part = nid;
+      });
+    }}));
+    m.append(row);
+  });
+}
+
+/* ---------- material editor ---------- */
+function materialDialog(id){
+  const isNew = !id;
+  const mt = isNew ? {name: "", color: "#8a9aa6", folder: "", uvScale: 1, mapping: "world", height: false} : S.materials[id];
+  openModal(m => {
+    m.append(el("h3", {textContent: isNew ? "New material" : `Edit ${mt.name}`}));
+    m.append(el("p", {textContent: "A material points at a folder of PBR textures in your Godot project. Pieces that use the same material share one Godot material."}));
+    const f = el("div", {className: "field"});
+    const inp = (lbl, key, attrs, wide) => { const i = el(attrs.tag || "input", attrs); delete i.tag; i.id = "md-" + key; const l = el("label", {htmlFor: i.id}, lbl, i); if (wide) l.className = "wide"; f.append(l); return i; };
+    const iName = inp("Name", "name", {value: mt.name, placeholder: "Rusty metal"}, true);
+    const iId = inp("ID (Godot saves res://materials/<id>.tres)", "id", {value: id || "", placeholder: "rusty_metal", spellcheck: false}, true);
+    const iFolder = inp("Texture folder", "folder", {value: mt.folder, placeholder: "res://textures/rusty_metal", spellcheck: false}, true);
+    const iScale = inp("UV scale", "scale", {type: "number", min: 0.01, step: "any", value: mt.uvScale});
+    const iMap = el("select"); iMap.id = "md-mapping";
+    iMap.append(el("option", {value: "world", textContent: "World (seamless across pieces)", selected: mt.mapping === "world"}),
+                el("option", {value: "uv", textContent: "Mesh UVs", selected: mt.mapping === "uv"}));
+    f.append(el("label", {htmlFor: iMap.id}, "Mapping", iMap));
+    const iColor = inp("Colour on plan", "color", {type: "color", value: mt.color});
+    const iHeight = el("input", {type: "checkbox", checked: mt.height}); iHeight.id = "md-height";
+    f.append(el("label", {htmlFor: iHeight.id, style: "flex-direction:row;align-items:center;gap:8px;padding-top:18px"}, iHeight, "Use height map"));
+    m.append(f);
+    const help = el("p", {className: "note"});
+    const updHelp = () => { help.textContent = iMap.value === "world"
+      ? `World mapping projects the texture in metres, so neighbouring pieces line up. UV scale ${iScale.value || 1} = one texture every ${(1 / (+iScale.value || 1)).toFixed(2).replace(/\.?0+$/, "")} m.`
+      : `Mesh UVs uses each part's own UV layout. UV scale ${iScale.value || 1} = repeats per UV tile.`; };
+    iMap.onchange = updHelp; iScale.oninput = updHelp; updHelp(); m.append(help);
+    m.append(el("pre", {className: "maplist", textContent:
+      "Godot looks in the folder for files ending in:\n" +
+      "  _albedo / _basecolor / _diffuse   colour\n" +
+      "  _normal (OpenGL / +Y)             normal\n" +
+      "  _roughness   _metallic   _ao      or one _orm (AO, rough, metal)\n" +
+      "  _height      _emission            optional\n" +
+      "e.g. rusty_metal_basecolor_2k.png"}));
+    let idTouched = !isNew, folderTouched = !isNew;
+    iId.addEventListener("input", () => { idTouched = true; if (!folderTouched) iFolder.value = iId.value ? `res://textures/${iId.value}` : ""; });
+    iFolder.addEventListener("input", () => folderTouched = true);
+    iName.addEventListener("input", () => { if (!idTouched){ iId.value = iName.value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""); if (!folderTouched) iFolder.value = iId.value ? `res://textures/${iId.value}` : ""; } });
+    const err = el("div", {className: "err"}); m.append(err);
+    const row = el("div", {className: "row"});
+    if (!isNew){
+      const uses = materialUses(id);
+      row.append(el("button", {className: "btn danger", textContent: "Delete material", onclick: () => {
+        const go = () => commit(() => {
+          for (const pid of S.partOrder) if (S.parts[pid].material === id) S.parts[pid].material = "";
+          for (const fl of S.floors) for (const pc of fl) if (pc.material === id) delete pc.material;
+          delete S.materials[id]; S.materialOrder = S.materialOrder.filter(x => x !== id);
+        });
+        if (uses) confirmDialog(`Delete ${mt.name}?`, `${uses} piece${uses === 1 ? " uses" : "s use"} it. They'll go back to their part's default, or keep the scene's own material. The textures in Godot aren't touched.`, "Delete material", go);
+        else { closeModal(); go(); }
+      }}), el("span", {className: "grow"}));
+    }
+    row.append(el("button", {className: "btn", textContent: "Cancel", onclick: closeModal}));
+    row.append(el("button", {className: "btn primary", textContent: isNew ? "Add material" : "Save", onclick: () => {
+      const nid = iId.value.trim(), scale = +iScale.value, folder = iFolder.value.trim();
+      if (!iName.value.trim()) return err.textContent = "Give the material a name.";
+      if (!Core.KEY_RE.test(nid)) return err.textContent = "ID uses lowercase letters, digits and underscores, starting with a letter.";
+      if (nid !== id && S.materials[nid]) return err.textContent = `Another material already uses the ID "${nid}".`;
+      if (!/^res:\/\/./.test(folder)) return err.textContent = "The texture folder should be a project path starting with res://";
+      if (!(scale > 0)) return err.textContent = "UV scale must be more than 0.";
+      const nm = Core.cleanMaterial({name: iName.value.trim(), color: iColor.value, folder: folder.replace(/\/+$/, ""), uvScale: scale, mapping: iMap.value, height: iHeight.checked}, nid);
+      closeModal();
+      commit(() => {
+        if (isNew){ S.materials[nid] = nm; S.materialOrder.push(nid); }
+        else {
+          const idx = S.materialOrder.indexOf(id); delete S.materials[id]; S.materials[nid] = nm; S.materialOrder[idx] = nid;
+          if (nid !== id){
+            for (const pid of S.partOrder) if (S.parts[pid].material === id) S.parts[pid].material = nid;
+            for (const fl of S.floors) for (const pc of fl) if (pc.material === id) pc.material = nid;
+          }
+        }
+        cur.material = nid;
+      });
+    }}));
+    m.append(row);
+  });
+}
+
+/* ---------- export / import ---------- */
+let downloads = null;
+const slug = v => v.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+function fileName(){ return fileNameFor(S); }
+function fileNameFor(S){
+  if (S.world) return `${slug(S.world.name) || "world"}_${S.world.x}_${S.world.y}.json`;
+  return (S.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "level") + ".json"; }
+/* ---------- desktop app ---------- */
+let desktop = null;
+const PROJ_KEY = "floorplan-editor:project";
+const hasFs = () => !!(desktop && desktop.fs);
+function makeIcon(){
+  const c = document.createElement("canvas"); c.width = c.height = 512; const g = c.getContext("2d");
+  /* Odd Pixel app icon (02-App-Icon-and-Favicon/odd-pixel-app-icon.svg): Void tile, Bone mark, signal pixel. */
+  g.fillStyle = "#0E0E10"; g.beginPath(); g.roundRect(0, 0, 512, 512, 115); g.fill();
+  g.translate(106, 106); g.scale(2.34375, 2.34375);
+  g.fillStyle = "#F2F1EC"; g.fill(new Path2D("M0 28 H80 V48 H100 V128 H0 Z"));
+  g.fillStyle = "#FF5A1F"; g.fillRect(108, 0, 20, 20);
+  return c.toDataURL("image/png");
+}
+async function initDesktop(){
+  try { desktop = window.claude && window.claude.use ? await window.claude.use("desktop") : null; } catch { desktop = null; }
+  if (!desktop) return;
+  if (desktop.fs){ try { await desktop.app.dock.setIcon(makeIcon()); } catch {} return; }
+  try { if ((await desktop.install.state()) === "available") $("installBtn").hidden = false; } catch {}
+}
+$("installBtn").onclick = async () => {
+  try { const r = await desktop.install.request(); if (r === "installed") $("installBtn").hidden = true; } catch {}
+};
+function loadProject(){ try { return JSON.parse(lsGet(PROJ_KEY) || "null") || {path: "", levels: "res://levels"}; } catch { return {path: "", levels: "res://levels"}; } }
+function resPath(project, res){ return project.replace(/[\\/]+$/, "") + "/" + String(res).replace(/^res:\/\//, "").replace(/^\/+/, ""); }
+const TEX_RE = /\.(png|jpe?g|webp|tga|exr|hdr|bmp|svg|dds|ktx)$/i;
+const MAP_NAMES = {
+  albedo: ["albedo", "basecolor", "basecolour", "diffuse", "diff", "color", "colour", "col"],
+  normal: ["normal", "normalgl", "normalopengl", "nrm", "nor", "norm", "normaldx"],
+  roughness: ["roughness", "rough", "rgh"], metallic: ["metallic", "metalness", "metal", "mtl"],
+  ao: ["ao", "ambientocclusion", "occlusion", "occ"], height: ["height", "displacement", "disp", "bump"],
+  emission: ["emission", "emissive", "emit"], orm: ["orm", "arm"]
+};
+/* Same file-name matching as the Godot loader. */
+function texMaps(files){
+  const found = {};
+  for (const f of [...files].sort()){
+    const tokens = f.replace(/\.[^.]+$/, "").toLowerCase().replace(/[-\s.]/g, "_").split("_").filter(Boolean);
+    while (tokens.length > 1 && /^\d+k?$/.test(tokens[tokens.length - 1])) tokens.pop();
+    if (!tokens.length) continue;
+    const last = tokens[tokens.length - 1], tries = tokens.length > 1 ? [tokens[tokens.length - 2] + last, last] : [last];
+    outer: for (const t of tries) for (const [map, names] of Object.entries(MAP_NAMES)) if (!found[map] && names.includes(t)){ found[map] = f; break outer; }
+  }
+  return found;
+}
+async function checkProject(states, project){
+  const fs = desktop.fs, out = [], parts = new Map(), mats = new Map();
+  for (const st of states) for (const fl of st.floors) for (const pc of fl){
+    const part = st.parts[pc.part]; if (!part) continue;
+    parts.set(part.scene || `res://parts/${pc.part}.tscn`, part.name);
+    const mid = Core.materialOf(pc, part); if (mid && st.materials[mid]) mats.set(mid, st.materials[mid]);
+  }
+  let scenes = 0;
+  for (const [scene, name] of parts){ if (await fs.exists(resPath(project, scene))) scenes++; else out.push({ok: false, text: `${name}: scene not found (${scene})`}); }
+  if (scenes) out.unshift({ok: true, text: `${scenes} part scene${scenes === 1 ? "" : "s"} found`});
+  for (const [id, m] of mats){
+    if (await fs.exists(resPath(project, `res://materials/${id}.tres`))){ out.push({ok: true, text: `${m.name}: uses materials/${id}.tres`}); continue; }
+    let files;
+    try { files = (await fs.readdir(resPath(project, m.folder))).filter(e => e.isFile && TEX_RE.test(e.name)).map(e => e.name); }
+    catch { out.push({ok: false, text: `${m.name}: texture folder not found (${m.folder})`}); continue; }
+    const maps = Object.keys(texMaps(files));
+    if (!maps.length) out.push({ok: false, text: `${m.name}: no recognised textures in ${m.folder}`});
+    else if (!maps.includes("albedo")) out.push({ok: false, text: `${m.name}: found ${maps.join(", ")} but no albedo / basecolor map`});
+    else out.push({ok: true, text: `${m.name}: ${maps.join(", ")}`});
+  }
+  return out;
+}
+async function worldStates(){
+  if (dirty && cloud) await flush();
+  const states = [S];
+  for (const [id, m] of levelIndex){
+    if (id === levelId || m.world !== S.world.name) continue;
+    const doc = await db.collection("data/users/" + uid).doc(id).get();
+    if (doc.exists) states.push(Core.fromFile(doc.data().level));
+  }
+  return states;
+}
+function projectSection(m){
+  const proj = loadProject();
+  const box = el("div", {className: "projbox"});
+  box.append(el("b", {textContent: "Save into your Godot project"}));
+  const f = el("div", {className: "field"});
+  const iProj = el("input", {value: proj.path, placeholder: "~/Godot/MyGame", spellcheck: false}); iProj.id = "exp-project";
+  const iLev = el("input", {value: proj.levels || "res://levels", spellcheck: false}); iLev.id = "exp-levels";
+  f.append(el("label", {htmlFor: iProj.id, className: "wide"}, "Project folder (the one with project.godot)", iProj),
+           el("label", {htmlFor: iLev.id, className: "wide"}, "Levels folder", iLev));
+  box.append(f);
+  if (IS_APP) box.append(el("button", {className: "btn", textContent: "Choose project folder…", style: "align-self:flex-start", onclick: async () => {
+    const dir = await window.floorplan.pickFolder().catch(() => null); if (dir) iProj.value = dir;
+  }}));
+  const status = el("p", {className: "note"}), list = el("ul", {className: "checklist"});
+  const btns = el("div", {className: "rotrow"});
+  const run = async all => {
+    const project = iProj.value.trim().replace(/[\\/]+$/, ""), levels = iLev.value.trim() || "res://levels";
+    list.textContent = ""; status.style.color = "";
+    if (!project){ status.textContent = "Enter your Godot project folder first."; return; }
+    if (!/^res:\/\//.test(levels)){ status.textContent = "The levels folder should start with res://"; return; }
+    lsSet(PROJ_KEY, JSON.stringify({path: project, levels}));
+    status.textContent = "Saving…";
+    try {
+      if (!(await desktop.fs.exists(project + "/project.godot"))){ status.textContent = `There's no project.godot in ${project}. Use the folder that contains it.`; return; }
+      const states = all ? await worldStates() : [S];
+      const dir = resPath(project, levels); await desktop.fs.mkdir(dir, {recursive: true});
+      const written = [];
+      for (const st of states){ const path = `${dir}/${fileNameFor(st)}`; await desktop.fs.writeFile(path, JSON.stringify(Core.toFile(st), null, 2), "utf8"); written.push(path); }
+      for (const w of written) list.append(el("li", {textContent: `Saved ${levels.replace(/^res:\/\//, "")}/${w.split("/").pop()}`}));
+      const checks = await checkProject(states, project);
+      for (const c of checks) list.append(el("li", {className: c.ok ? "" : "bad", textContent: c.text}));
+      const bad = checks.filter(c => !c.ok).length;
+      status.textContent = bad ? `Saved. ${bad} thing${bad === 1 ? "" : "s"} to fix in the project before it loads cleanly:` : "Saved. Everything the level needs is in the project.";
+      const show = el("button", {className: "btn", textContent: "Show in folder", onclick: () => desktop.shell.showItemInFolder(written[0]).catch(() => {})});
+      if (!box.querySelector("#showBtn")){ show.id = "showBtn"; btns.append(show); }
+    } catch (e) {
+      const msg = String(e && e.message || e);
+      if (msg.startsWith("EPERM")){
+        status.textContent = "The app needs file access to save into your project. Allow it when asked, or turn it on here:";
+        btns.append(el("button", {className: "btn", textContent: "Permissions", onclick: () => desktop.permissions.manage().catch(() => {})}));
+      } else status.textContent = `Couldn't save: ${msg}`;
+      status.style.color = "var(--accent-text)";
+    }
+  };
+  btns.append(el("button", {className: "btn primary", textContent: "Save level to project", onclick: () => run(false)}));
+  if (S.world && cloud){
+    const n = 1 + [...levelIndex.entries()].filter(([id, mm]) => id !== levelId && mm.world === S.world.name).length;
+    if (n > 1) btns.append(el("button", {className: "btn", textContent: `Save all ${n} tiles of ${S.world.name}`, onclick: () => run(true)}));
+  }
+  box.append(btns, status, list);
+  m.append(box);
+}
+
+function exportDialog(){
+  const text = JSON.stringify(Core.toFile(S), null, 2);
+  openModal(m => {
+    m.append(el("h3", {textContent: "Export for Godot"}));
+    m.append(el("p", {textContent: S.world ? `Save this as res://levels/${fileName()}. Put every tile of ${S.world.name} in that folder: a WorldLoader node loads them all (or streams them around the player), and each tile places itself at its world position.` : `Save this as res://levels/${fileName()} in your project. LevelLoader reads it and rebuilds the level from your part scenes.`}));
+    if (hasFs()) projectSection(m);
+    const ta = el("textarea", {value: text, readOnly: true, spellcheck: false}); ta.id = "exportText";
+    if (hasFs()) ta.style.minHeight = "120px";
+    m.append(ta);
+    const msg = el("div", {className: "err", style: "color:var(--muted)"}); m.append(msg);
+    const row = el("div", {className: "row"});
+    row.append(el("button", {className: "btn", textContent: "Close", onclick: closeModal}));
+    if (downloads) row.append(el("button", {className: "btn", textContent: IS_APP ? "Save .json…" : "Download .json", onclick: async () => {
+      try { await downloads.save({filename: fileName(), data: text}); msg.textContent = IS_APP ? "Saved." : "Download started."; }
+      catch (e) { msg.textContent = IS_APP && /^ECANCELED/.test(String(e && e.message)) ? "" : "Download was cancelled or isn't available here. Copy the text instead."; }
+    }}));
+    row.append(el("button", {className: "btn primary", textContent: "Copy JSON", onclick: async () => {
+      try { await navigator.clipboard.writeText(text); msg.textContent = "Copied. Paste it into a new .json file in your project."; }
+      catch { ta.focus(); ta.select(); msg.textContent = "Copying was blocked here. The text is selected: copy it with Ctrl+C / long-press."; }
+    }}));
+    m.append(row);
+  });
+}
+function importDialog(){
+  openModal(m => {
+    m.append(el("h3", {textContent: "Import a level"}));
+    m.append(el("p", {textContent: "Paste the JSON of an exported level, or open the .json file. It opens as a new level; the current one stays saved."}));
+    const ta = el("textarea", {placeholder: '{ "format": "floorplan-level", … }', spellcheck: false}); ta.id = "importText"; m.append(ta);
+    const file = el("input", {type: "file", accept: ".json,application/json"}); file.id = "importFile";
+    file.onchange = async () => { const f = file.files[0]; if (f) ta.value = await f.text(); };
+    m.append(el("label", {htmlFor: "importFile", className: "note"}, "Or open a file: ", file));
+    const err = el("div", {className: "err"}); m.append(err);
+    m.append(el("div", {className: "row"},
+      el("button", {className: "btn", textContent: "Cancel", onclick: closeModal}),
+      el("button", {className: "btn primary", textContent: "Open level", onclick: async () => {
+        let st;
+        try { st = Core.fromFile(JSON.parse(ta.value)); } catch (e) { err.textContent = e instanceof SyntaxError ? "That isn't valid JSON. Check that the whole file was pasted." : e.message; return; }
+        if (st.world && tileOwner(st.world.name, st.world.x, st.world.y, null)){ worldMsg = `Tile ${st.world.x},${st.world.y} was already used, so the imported level isn't in the world yet.`; st.world = null; }
+        closeModal(); await newLevel(st);
+      }})));
+  });
+}
+
+/* ---------- wiring ---------- */
+document.querySelectorAll(".tool").forEach(b => b.onclick = () => {
+  cur.tool = b.dataset.tool;
+  if (cur.tool === "material" && !cur.material) cur.material = S.materialOrder[0] || null;
+  renderTop(); renderMaterials(); draw();
+});
+$("rotR").onclick = () => rotate(1); $("rotL").onclick = () => rotate(-1);
+$("undo").onclick = undo; $("redo").onclick = redo;
+$("exportBtn").onclick = exportDialog; $("importBtn").onclick = importDialog;
+$("addPart").onclick = () => partDialog(null);
+$("addMat").onclick = () => materialDialog(null);
+document.querySelectorAll(".seg button").forEach(b => b.onclick = () => { cur.colorBy = b.dataset.by; if (cur.tool === "material" && cur.colorBy === "part") cur.tool = "place"; renderTop(); renderMaterials(); draw(); });
+$("addFloor").onclick = () => commit(() => { S.floors.push([]); cur.floor = S.floors.length - 1; });
+$("zin").onclick = () => zoomAt(W / 2, H / 2, 1.25); $("zout").onclick = () => zoomAt(W / 2, H / 2, 0.8); $("zfit").onclick = fitView;
+$("levelName").addEventListener("change", () => { const v = $("levelName").value.trim() || "Untitled level"; commit(() => { S.name = v; }); renderLevels(); });
+$("floorH").addEventListener("change", () => { const v = +$("floorH").value; if (v > 0) commit(() => { S.floorHeight = v; }); else renderSettings(); });
+for (const id of ["gridW", "gridH"]) $(id).addEventListener("change", () => {
+  const w = Math.round(+$("gridW").value), h = Math.round(+$("gridH").value);
+  $("gridErr").textContent = "";
+  if (!(w >= 4 && h >= 4 && w <= 256 && h <= 256)){ $("gridErr").textContent = "Grid size must be 4 to 256 m."; renderSettings(); return; }
+  if (!Core.fitsGrid(S, w, h)){ $("gridErr").textContent = "Some pieces sit outside that size. Move them in first."; renderSettings(); return; }
+  commit(() => { S.grid = {w, h}; });
+});
+$("clearFloor").onclick = () => {
+  if (!S.floors[cur.floor].length && S.floors.length > 1){
+    confirmDialog(`Remove floor ${cur.floor}?`, "It's empty. Floors above it move down one level.", "Remove floor", () => commit(() => { S.floors.splice(cur.floor, 1); cur.floor = Math.max(0, cur.floor - 1); }));
+  } else if (S.floors[cur.floor].length){
+    confirmDialog(`Clear floor ${cur.floor}?`, `This removes all ${S.floors[cur.floor].length} pieces on it. You can undo this.`, "Clear floor", () => commit(() => { S.floors[cur.floor] = []; }));
+  }
+};
+/* Light / dark: the first click picks the opposite of what is showing and saves it. */
+const THEME_KEY = "floorplan-editor:theme";
+const isDark = () => document.documentElement.dataset.theme !== "light";   // Void (dark) is the brand default
+function syncThemeBtn(){ const l = isDark() ? "Switch to light mode" : "Switch to dark mode"; $("themeBtn").title = l; $("themeBtn").setAttribute("aria-label", l); }
+function toggleTheme(){ const t = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = t; lsSet(THEME_KEY, t); syncThemeBtn(); }
+$("themeBtn").onclick = toggleTheme;
+syncThemeBtn();
+$("newLevel").onclick = () => newLevel(blankFrom(S));
+$("dupLevel").onclick = () => { const c = JSON.parse(snap()); c.name = S.name + " copy"; c.world = null; newLevel(c); };
+$("seamBtn").onclick = jumpSeam;
+$("delLevel").onclick = () => confirmDialog(`Delete “${S.name}”?`, IS_APP ? "Its file moves to the Recycle Bin / Trash, so you can still get it back there." : "This removes it from your account on every device. Export it first if you want a copy.", "Delete level", deleteLevel);
+
+/* ---------- boot ---------- */
+(function boot(){
+  const saved = lsGet(LS_KEY);
+  if (saved){ try { const o = JSON.parse(saved); if (o && o.state && o.state.parts){ S = Core.normalize(o.state); levelId = o.id || newId(); } } catch {} }
+  if (!S){ S = exampleState(); levelId = newId(); }
+  cur.part = S.partOrder[0];
+  renderTop(); renderParts(); renderMaterials(); renderSettings(); renderLevels(); renderWorld(); computeSeams();
+  new ResizeObserver(() => { const first = !W; resize(); if (first) fitView(); }).observe($("wrap"));
+  if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  new MutationObserver(draw).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+  setTimeout(async () => {
+    initCloud(); initDesktop();
+    try { if (window.claude && window.claude.use) downloads = await window.claude.use("downloads"); } catch {}
+  }, 0);
+})();
+})();
+</script>
+</body>
+</html>
