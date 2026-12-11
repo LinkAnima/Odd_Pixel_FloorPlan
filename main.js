@@ -1,20 +1,31 @@
-// Floor Plan Level Editor: desktop app (Electron main process).
-// Levels are stored as one JSON file each in the levels folder (Documents/Floor Plan Levels by default).
+// FloorPlan: desktop app (Electron main process).
+// Levels are stored as one JSON file each in the levels folder (Documents/FloorPlan Levels by default).
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require("electron");
 const path = require("path");
 const fs = require("fs/promises");
 const fssync = require("fs");
 const os = require("os");
 
-const APP_NAME = "Floor Plan Level Editor";
+const APP_NAME = "FloorPlan";
+// Before the rename the app was "Floor Plan Level Editor": its settings and levels folder are
+// picked up on first start so existing levels don't go missing.
+const OLD_APP_NAME = "Floor Plan Level Editor";
 app.setName(APP_NAME);
 
 /* ---------- settings ---------- */
 let settings = {};
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
+const oldSettingsFile = () => path.join(app.getPath("appData"), OLD_APP_NAME, "settings.json");
 function loadSettings() {
-  try { settings = JSON.parse(fssync.readFileSync(settingsFile(), "utf8")); } catch { settings = {}; }
-  if (!settings.libraryDir) settings.libraryDir = path.join(app.getPath("documents"), "Floor Plan Levels");
+  try { settings = JSON.parse(fssync.readFileSync(settingsFile(), "utf8")); }
+  catch {
+    try { settings = JSON.parse(fssync.readFileSync(oldSettingsFile(), "utf8")); } catch { settings = {}; }
+  }
+  if (!settings.libraryDir) {
+    const docs = app.getPath("documents");
+    const oldDir = path.join(docs, "Floor Plan Levels");
+    settings.libraryDir = fssync.existsSync(oldDir) ? oldDir : path.join(docs, "FloorPlan Levels");
+  }
 }
 function saveSettings() {
   fssync.mkdirSync(path.dirname(settingsFile()), { recursive: true });

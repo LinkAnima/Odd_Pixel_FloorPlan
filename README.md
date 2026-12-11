@@ -1,4 +1,4 @@
-# Floor Plan Level Editor (desktop app)
+# FloorPlan (desktop app)
 
 The level editor as installable software for Windows, macOS and Linux, built with Electron.
 Installers come out at roughly 80–120 MB.
@@ -26,10 +26,10 @@ npm start
 
 | Platform | File |
 | --- | --- |
-| Windows | `Floor-Plan-Level-Editor-Setup-1.0.0-x64.exe` |
-| macOS, Apple silicon | `Floor-Plan-Level-Editor-1.0.0-mac-arm64.dmg` |
-| macOS, Intel | `Floor-Plan-Level-Editor-1.0.0-mac-x64.dmg` |
-| Linux | `Floor-Plan-Level-Editor-1.0.0-linux-x86_64.AppImage` |
+| Windows | `FloorPlan-Setup-1.0.0-x64.exe` |
+| macOS, Apple silicon | `FloorPlan-1.0.0-mac-arm64.dmg` |
+| macOS, Intel | `FloorPlan-1.0.0-mac-x64.dmg` |
+| Linux | `FloorPlan-1.0.0-linux-x86_64.AppImage` |
 
 ## Build an installer locally
 
@@ -44,14 +44,14 @@ The output goes to `dist/`.
 ## First launch (the installers are unsigned)
 
 - **Windows** SmartScreen: click *More info › Run anyway*.
-- **macOS**: right-click the app › *Open*, or allow it in *System Settings › Privacy & Security*. If macOS says the app "is damaged", that's its quarantine flag on an unsigned download. Run `xattr -cr "/Applications/Floor Plan Level Editor.app"` once in Terminal.
-- **Linux**: make the AppImage executable (`chmod +x Floor-Plan-Level-Editor-*.AppImage`), then run it.
+- **macOS**: right-click the app › *Open*, or allow it in *System Settings › Privacy & Security*. If macOS says the app "is damaged", that's its quarantine flag on an unsigned download. Run `xattr -cr "/Applications/FloorPlan.app"` once in Terminal.
+- **Linux**: make the AppImage executable (`chmod +x FloorPlan-*.AppImage`), then run it.
 
 Signing removes these warnings. That needs a code-signing certificate (Windows) or an Apple Developer account (Mac).
 
 ## Where your levels are
 
-Each level is a JSON file in **Documents/Floor Plan Levels**.
+Each level is a JSON file in **Documents/FloorPlan Levels** (an existing Documents/Floor Plan Levels folder from before the rename is kept).
 
 - **File › Show Levels Folder** opens it.
 - **File › Change Levels Folder…** moves the app to another folder, such as one in Dropbox, OneDrive or a Git repo, so you can use it on several computers.

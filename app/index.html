@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Floor Plan Level Editor</title>
+<title>FloorPlan</title>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <script>/* Apply the saved light / dark choice before first paint (no saved choice = follow the system). */
 try { const t = localStorage.getItem("floorplan-editor:theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
@@ -174,9 +174,9 @@ button{cursor:pointer}
 </head>
 <body>
 <header class="bar">
-  <div class="brand" title="Floor Plan Level Editor · Odd Pixel">
+  <div class="brand" title="FloorPlan · Odd Pixel">
     <svg viewBox="0 0 128 128" aria-hidden="true"><path d="M0 28 H80 V48 H100 V128 H0 Z" fill="currentColor"/><rect x="108" y="0" width="20" height="20" fill="var(--accent)"/></svg>
-    <span>Floor Plan</span><small>Odd Pixel</small>
+    <span>FloorPlan</span><small>Odd Pixel</small>
   </div>
   <input id="levelName" class="name" aria-label="Level name" spellcheck="false">
   <div class="floors" id="floors" aria-label="Floors"></div>

@@ -1,7 +1,7 @@
 @tool
 class_name LevelLoader
 extends Node3D
-## Rebuilds a level exported from the Floor Plan Level Editor.
+## Rebuilds a level exported from FloorPlan.
 ##
 ## Add this node to a scene, point `level_path` at an exported .json file,
 ## and the level is built from your part scenes when the scene runs.

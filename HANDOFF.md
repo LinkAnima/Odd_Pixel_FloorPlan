@@ -1,10 +1,10 @@
-# Handoff: Floor Plan Level Editor
+# Handoff: FloorPlan
 
 Paste everything below the line into a new chat. Attach `floor-plan-level-editor.zip` too, or at least `CLAUDE.md` and `app/index.html` from inside it.
 
 ---
 
-I'm continuing work on my **Floor Plan Level Editor**, a level editor for my Godot 4 games. Here's where it stands.
+I'm continuing work on my **FloorPlan** level editor, a level editor for my Godot 4 games. Here's where it stands.
 
 **What it is.** It's a top-down, tilemap-style editor for 3D levels. Modular parts snap to a 1 m grid, and the editor exports a JSON file. In Godot, my `LevelLoader` script reads that file and rebuilds the level from the same part scenes.
 
@@ -14,7 +14,7 @@ I'm continuing work on my **Floor Plan Level Editor**, a level editor for my God
 - **Per-piece settings:** each part type defines its fields (choice, number, on/off, text). Godot sets them on the scene's matching properties, or passes them to `apply_level_props()`.
 - **PBR materials:** a texture-set library, with a default material per part and an override per piece. Godot loads `res://materials/<id>.tres`, or builds it from `res://textures/<id>/` by file-name suffix (`_albedo`, `_normal`, `_roughness`, `_metallic`, `_ao`, `_orm`, `_height`, `_emission`) and saves it. "World" mapping uses triplanar UVs so the texture runs seamlessly across pieces.
 - **Worlds:** levels are capped at 256 × 256 m on purpose, and bigger maps are 256 m tiles joined into a world (for example 2 × 2 for 512 m). The editor shows the edge of each neighbouring tile and warns where pieces don't meet at a boundary. A `WorldLoader` in Godot loads or streams the tiles.
-- **Where it runs:** as a web page (Claude artifact: https://claude.ai/artifact/U9hq6HwYSgBTw2XsC6TLHu), saving levels to my Claude account. Also as an Electron desktop app, saving levels as files in Documents/Floor Plan Levels, with "Save to Godot project" plus a check for missing scenes and textures.
+- **Where it runs:** as a web page (Claude artifact: https://claude.ai/artifact/U9hq6HwYSgBTw2XsC6TLHu), saving levels to my Claude account. Also as an Electron desktop app, saving levels as files in Documents/FloorPlan Levels, with "Save to Godot project" plus a check for missing scenes and textures.
 
 **Files** (in `floor-plan-level-editor.zip`):
 - `app/index.html` is the whole editor, the same file for web and desktop. Its pure logic is in `<script id="core">`.

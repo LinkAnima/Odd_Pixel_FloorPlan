@@ -1,11 +1,11 @@
-# Floor Plan Level Editor
+# FloorPlan
 
-A floor-plan level editor for modular Godot 4 levels, plus the Godot scripts that rebuild those levels in-game.
+FloorPlan is a floor-plan level editor for modular Godot 4 levels, plus the Godot scripts that rebuild those levels in-game.
 Parts sit on a 1 m grid like tiles in a 2D tilemap editor. The editor exports a JSON file that `LevelLoader` turns back into a level made of the same part scenes.
 
 The same editor runs in three places:
 1. **Web**: a Claude artifact, https://claude.ai/artifact/U9hq6HwYSgBTw2XsC6TLHu. Levels are saved to the owner's Claude account.
-2. **Desktop app**: Electron, from this folder. Levels are saved as files in Documents/Floor Plan Levels.
+2. **Desktop app**: Electron, from this folder. Levels are saved as files in Documents/FloorPlan Levels (or the old Documents/Floor Plan Levels if it exists; the app was called "Floor Plan Level Editor" before, and `main.js` migrates its settings).
 3. **Plain browser** (opening `app/index.html` directly): levels are saved in localStorage only.
 
 The owner is a solo game developer (studio: Odd Pixel) who works in Godot 4.x (4.7) and models in Maya.

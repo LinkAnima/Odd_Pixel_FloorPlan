@@ -1,6 +1,6 @@
 {
-  "name": "floor-plan-level-editor",
-  "productName": "Floor Plan Level Editor",
+  "name": "floorplan",
+  "productName": "FloorPlan",
   "version": "1.0.0",
   "description": "Floor-plan level editor for modular Godot levels on a 1 m grid.",
   "author": "Odd Pixel",
@@ -21,8 +21,8 @@
   },
   "build": {
     "appId": "com.oddpixel.floorplan",
-    "productName": "Floor Plan Level Editor",
-    "artifactName": "Floor-Plan-Level-Editor-${version}-${os}-${arch}.${ext}",
+    "productName": "FloorPlan",
+    "artifactName": "FloorPlan-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -44,8 +44,8 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Floor Plan Level Editor",
-      "artifactName": "Floor-Plan-Level-Editor-Setup-${version}-${arch}.${ext}"
+      "shortcutName": "FloorPlan",
+      "artifactName": "FloorPlan-Setup-${version}-${arch}.${ext}"
     },
     "mac": {
       "target": [

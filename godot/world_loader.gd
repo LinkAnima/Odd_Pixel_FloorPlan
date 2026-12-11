@@ -1,6 +1,6 @@
 class_name WorldLoader
 extends Node3D
-## Loads the tiles of a world made in the Floor Plan Level Editor, and can
+## Loads the tiles of a world made in FloorPlan, and can
 ## stream them in and out around the player.
 ##
 ## Setup:
